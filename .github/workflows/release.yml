@@ -13,7 +13,7 @@ permissions:
 # Menu Framework release to compile against. Bump both together: the sha256 is the one in the release DLL's file name.
 env:
   MENU_FRAMEWORK_VERSION: v1.0.0
-  MENU_FRAMEWORK_SHA256: 7196ce519990fd59b7c435991d297a2febaa4ecf88da8f0c8aa19fea652eb11a
+  MENU_FRAMEWORK_SHA256: a43199044a5c6cdb1beb0cf19eda83a551cbecf9662ec4578e2e54a06a44e3b9
 
 jobs:
   release:
@@ -24,7 +24,7 @@ jobs:
           fetch-depth: 1
           fetch-tags: true
 
-      # lib/ is gitignored, so fetch the DLL that ServerSanity.csproj references. It reaches the Docker build through the context.
+      # lib/ is gitignored, so fetch the pinned DLL that ServerSanity.csproj references. It reaches the Docker build through the context.
       - name: Download Menu Framework DLL
         run: |
           mkdir -p lib
