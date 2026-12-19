@@ -1,0 +1,45 @@
+# On a version tag (v1.2.3), builds the mod with the Docker script and publishes a GitHub release
+# with the DLL and Thunderstore zip as assets. The version comes from the tag (see Directory.Build.targets).
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+# Menu Framework release to compile against. Bump both together: the sha256 is the one in the release DLL's file name.
+env:
+  MENU_FRAMEWORK_VERSION: v1.0.0
+  MENU_FRAMEWORK_SHA256: 7196ce519990fd59b7c435991d297a2febaa4ecf88da8f0c8aa19fea652eb11a
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          fetch-tags: true
+
+      # lib/ is gitignored, so fetch the DLL that ServerSanity.csproj references. It reaches the Docker build through the context.
+      - name: Download Menu Framework DLL
+        run: |
+          mkdir -p lib
+          curl -fsSL -o lib/MenuFramework.dll \
+            "https://github.com/ZacharyACoon/LethalCompany-Mod-MenuFramework/releases/download/${MENU_FRAMEWORK_VERSION}/mod_zacharyacoon_menu-framework_${MENU_FRAMEWORK_VERSION}_${MENU_FRAMEWORK_SHA256}.dll"
+          echo "${MENU_FRAMEWORK_SHA256}  lib/MenuFramework.dll" | sha256sum -c -
+
+      - name: Build (DLL and Thunderstore zip)
+        shell: pwsh
+        run: ./docker-build-bepinex-mod.ps1
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes \
+            "$(ls build/bepinex/*.dll)#BepInEx Mod (Lethal Company\BepInEx\plugins)" \
+            "$(ls build/thunderstore.io/*.zip)#Thunderstore.io package .zip (for mod managers like r2modman)"

@@ -1,0 +1,17 @@
+<Project>
+  <!--
+    Keep build intermediates (obj) and dotnet's own output (bin\Debug, bin\Release) out of the project folder:
+    they go to <temp>\ServerSanity-build\<project>\ (%TEMP% on Windows, /tmp in Docker).
+    The project's build\ folder only gets what the docker-build scripts export.
+  -->
+  <PropertyGroup>
+    <ServerSanityBuildDir>$([System.IO.Path]::Combine($([System.IO.Path]::GetTempPath()), 'ServerSanity-build', $(MSBuildProjectName)))</ServerSanityBuildDir>
+    <BaseIntermediateOutputPath>$(ServerSanityBuildDir)\obj\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(ServerSanityBuildDir)\bin\</BaseOutputPath>
+  </PropertyGroup>
+
+  <!-- The mod version comes from git tags (see Directory.Build.targets), unless given with -p:Version=... -->
+  <PropertyGroup>
+    <VersionFromCommandLine Condition="'$(Version)' != ''">true</VersionFromCommandLine>
+  </PropertyGroup>
+</Project>

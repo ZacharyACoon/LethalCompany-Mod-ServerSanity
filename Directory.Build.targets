@@ -1,0 +1,51 @@
+<Project>
+  <!--
+    The mod version comes from git tags (vX.Y.Z):
+      - a commit tagged v1.2.3        -> 1.2.3
+      - any later commit (e.g. main)  -> 1.2.4-dev (last tag's patch + 1)
+      - no tags or no git             -> 0.0.1-dev
+    Used for the DLL file name, the in-game label and the BepInEx plugin version.
+    Override: dotnet build -p:Version=1.2.3
+  -->
+  <Target Name="SetVersionFromGit" BeforeTargets="GetAssemblyVersion;GenerateModVersion" Condition="'$(VersionFromGitDone)' != 'true'">
+    <Exec Condition="'$(VersionFromCommandLine)' != 'true'" Command="git describe --tags --long --match &quot;v[0-9]*&quot;"
+          WorkingDirectory="$(MSBuildThisFileDirectory)" ConsoleToMSBuild="true" IgnoreExitCode="true" EchoOff="true"
+          StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="GitDescribe" />
+    </Exec>
+    <PropertyGroup Condition="'$(VersionFromCommandLine)' != 'true'">
+      <!-- e.g. v1.2.3-0-gabc1234: tag v1.2.3, 0 commits since it. -->
+      <_VersionPattern>^v(\d+)\.(\d+)\.(\d+)-(\d+)-g[0-9a-f]+$</_VersionPattern>
+      <_HasTag>$([System.Text.RegularExpressions.Regex]::IsMatch('$(GitDescribe)', '$(_VersionPattern)'))</_HasTag>
+      <_Major Condition="'$(_HasTag)' == 'True'">$([System.Text.RegularExpressions.Regex]::Replace('$(GitDescribe)', '$(_VersionPattern)', '$1'))</_Major>
+      <_Minor Condition="'$(_HasTag)' == 'True'">$([System.Text.RegularExpressions.Regex]::Replace('$(GitDescribe)', '$(_VersionPattern)', '$2'))</_Minor>
+      <_Patch Condition="'$(_HasTag)' == 'True'">$([System.Text.RegularExpressions.Regex]::Replace('$(GitDescribe)', '$(_VersionPattern)', '$3'))</_Patch>
+      <_Since Condition="'$(_HasTag)' == 'True'">$([System.Text.RegularExpressions.Regex]::Replace('$(GitDescribe)', '$(_VersionPattern)', '$4'))</_Since>
+
+      <Version Condition="'$(_HasTag)' != 'True'">0.0.1-dev</Version>
+
+      <Version Condition="'$(_HasTag)' == 'True' And '$(_Since)' == '0'">$(_Major).$(_Minor).$(_Patch)</Version>
+      <Version Condition="'$(_HasTag)' == 'True' And '$(_Since)' != '0'">$(_Major).$(_Minor).$([MSBuild]::Add($(_Patch), 1))-dev</Version>
+    </PropertyGroup>
+    <PropertyGroup>
+      <InformationalVersion>$(Version)</InformationalVersion>
+      <VersionFromGitDone>true</VersionFromGitDone>
+    </PropertyGroup>
+    <Message Importance="high" Text="$(MSBuildProjectName) version $(Version)" />
+  </Target>
+
+  <!-- Generates ServerSanity.ModVersion (used by Mod.Version) from $(Version). -->
+  <Target Name="GenerateModVersion" BeforeTargets="CoreCompile" DependsOnTargets="SetVersionFromGit">
+    <PropertyGroup>
+      <ModVersionFile>$(IntermediateOutputPath)ModVersion.g.cs</ModVersionFile>
+      <!-- BepInEx needs a plain X.Y.Z version, so -dev is dropped there. -->
+      <_NumericVersion>$([System.Text.RegularExpressions.Regex]::Replace('$(Version)', '-.*$', ''))</_NumericVersion>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(ModVersionFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="namespace ServerSanity { internal static class ModVersion { public const string Value = &quot;$(Version)&quot;%3B public const string Numeric = &quot;$(_NumericVersion)&quot;%3B } }" />
+    <ItemGroup>
+      <Compile Include="$(ModVersionFile)" />
+      <FileWrites Include="$(ModVersionFile)" />
+    </ItemGroup>
+  </Target>
+</Project>

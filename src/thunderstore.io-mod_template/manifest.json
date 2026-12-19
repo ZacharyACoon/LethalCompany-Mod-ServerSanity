@@ -1,0 +1,10 @@
+{
+  "name": "ServerSanity",
+  "version_number": "0.0.0",
+  "website_url": "https://github.com/ZacharyACoon/LethalCompany-Mod-ServerSanity",
+  "description": "Host-only server fixes: lets players join whenever the ship is in orbit and a slot is free, and can keep furniture host-only and save its positions. Also lists the players you recently met.",
+  "dependencies": [
+    "BepInEx-BepInExPack-5.4.2305",
+    "ZacharyACoon-MenuFramework-1.0.0"
+  ]
+}

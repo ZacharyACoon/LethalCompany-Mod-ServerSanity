@@ -1,0 +1,75 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>ServerSanity</AssemblyName>
+    <RootNamespace>ServerSanity</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <DebugType>none</DebugType>
+
+    <!-- Game install to copy the built DLL into. Override: dotnet build -p:GameDir="D:\Games\Lethal Company" -->
+    <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Lethal Company</GameDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Mod code is in src\mod. -->
+    <Compile Include="src\mod\**\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Marked vanilla-compatible: the Vanilla Compatible mod keeps hosted lobbies labeled unmodded. -->
+    <AssemblyMetadata Include="VanillaCompatible" Value="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      Game, Unity and BepInEx assemblies come from NuGet (see nuget.config for BepInEx's feed),
+      so no game files are needed to build. They're only compiled against, never copied to the output.
+    -->
+    <PackageReference Include="LethalCompany.GameLibs.Steam" Version="81.0.5-ngd.0" PrivateAssets="all" ExcludeAssets="runtime" />
+    <PackageReference Include="UnityEngine.Modules" Version="2022.3.62" PrivateAssets="all" ExcludeAssets="runtime" />
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" PrivateAssets="all" ExcludeAssets="runtime" />
+    <!-- The Menu Framework mod, a copy of its built DLL. Also only compiled against: players install that mod separately. -->
+    <Reference Include="lib\MenuFramework.dll" Private="false" />
+  </ItemGroup>
+
+  <!--
+    The mod's file name is mod_zacharyacoon_server-sanity_v{Version}_{sha256 of the DLL}.dll.
+    - dotnet build: if the game folder has BepInEx, the DLL is copied into BepInEx\plugins,
+      replacing any earlier build there. Otherwise nothing is copied. -p:Install=false never copies.
+    - dotnet publish: the named DLL is also put in the publish folder (e.g. -o out).
+  -->
+  <PropertyGroup>
+    <ModName>zacharyacoon_server-sanity</ModName>
+    <PluginsDir>$(GameDir)\BepInEx\plugins</PluginsDir>
+    <Install Condition="'$(Install)' == ''">true</Install>
+  </PropertyGroup>
+
+  <Target Name="ModDllName">
+    <GetFileHash Files="$(TargetPath)" Algorithm="SHA256" HashEncoding="hex">
+      <Output TaskParameter="Hash" PropertyName="DllHash" />
+    </GetFileHash>
+    <PropertyGroup>
+      <ModDllName>mod_$(ModName)_v$(Version)_$(DllHash.ToLowerInvariant()).dll</ModDllName>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="CopyToPlugins" AfterTargets="Build" DependsOnTargets="ModDllName"
+          Condition="'$(Install)' == 'true' And Exists('$(GameDir)\BepInEx')">
+    <ItemGroup>
+      <!-- Only this mod's DLLs: the plugins folder holds other mods too. -->
+      <OldModDlls Include="$(PluginsDir)\mod_$(ModName)_v*.dll" Exclude="$(PluginsDir)\$(ModDllName)" />
+    </ItemGroup>
+    <Delete Files="@(OldModDlls)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(PluginsDir)\$(ModDllName)" />
+    <Message Importance="high" Text="Installed $(PluginsDir)\$(ModDllName)" />
+  </Target>
+
+  <Target Name="CopyToPublishDir" AfterTargets="Publish" DependsOnTargets="ModDllName">
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(PublishDir)$(ModDllName)" />
+    <Message Importance="high" Text="Published $(PublishDir)$(ModDllName)" />
+  </Target>
+
+</Project>
