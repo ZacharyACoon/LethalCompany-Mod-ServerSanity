@@ -45,9 +45,21 @@ namespace ServerSanity
             // player must still be in the game.
             if (!Presence.Current().Contains(steamId)) return;
 
-            int slot = Array.FindIndex(round.allPlayerScripts, p => p != null && p.playerSteamId == steamId && (p.isPlayerControlled || p.isPlayerDead));
+            // In a LAN game the player is known by their place (PlayerKey).
+            int slot = Array.FindIndex(round.allPlayerScripts, p => p != null && (p.isPlayerControlled || p.isPlayerDead) &&
+                PlayerKey.Of(p, Array.IndexOf(round.allPlayerScripts, p)) == steamId);
             if (slot <= 0) return; // 0: the host
-            PlayerControllerB player = round.allPlayerScripts[slot];
+            Kick(round.allPlayerScripts[slot], banned);
+        }
+
+        /// <summary>Disconnects this player, also one without a Steam ID (Zac: auto-kick and auto-ban skip nobody).</summary>
+        internal static void Kick(PlayerControllerB player, bool banned)
+        {
+            StartOfRound round = StartOfRound.Instance;
+            if (!LobbyListing.IsHost || round == null || player == null || !(player.isPlayerControlled || player.isPlayerDead)) return;
+            int slot = Array.IndexOf(round.allPlayerScripts, player);
+            if (slot <= 0 || player.actualClientId == NetworkManager.ServerClientId) return; // the host
+            ulong steamId = PlayerKey.Of(player, slot);
             try
             {
                 NetworkManager.Singleton.DisconnectClient(player.actualClientId, banned ? BannedMessage : KickedMessage);

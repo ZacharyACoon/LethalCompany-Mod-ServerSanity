@@ -129,6 +129,7 @@ namespace ServerSanity
         {
             var lines = Detections.Select(Row).DefaultIfEmpty(RecentPlayersMenu.None);
             return MenuFramework.Menus.Header("Detections this game") + "\n" +
+                "<alpha=#40>(warning, some detections may be false positives)<alpha=#FF>\n" + // Zac: dimmed like the header
                 RecentPlayersMenu.NoMark + $"<size={Small}>{Columns("Time", "User", "Detection")}</size>\n" + string.Join("\n", lines);
         }
 

@@ -39,14 +39,23 @@ namespace ServerSanity
 
         [JsonProperty("allow_joins_in_orbit")] public bool AllowJoinsInOrbit = true;
         [JsonProperty("filter_players")] public bool FilterPlayers = true; // refuse the players on the ban list
-        [JsonProperty("host_only_furniture")] public bool HostOnlyFurniture = true;
-        [JsonProperty("furniture_include_clipboard_and_sticky_note")] public bool IncludeClipboardAndStickyNote = true; // saved positions, and host_only_furniture
+        // Actions of players who aren't on trusted_players that wait for the host's Yes (see HostApproval).
+        [JsonProperty("require_approval_store")] public bool RequireApprovalStore = false;
+        [JsonProperty("require_approval_moon")] public bool RequireApprovalMoon = false;
+        [JsonProperty("require_approval_lever")] public bool RequireApprovalLever = false;
+        [JsonProperty("require_approval_magnet")] public bool RequireApprovalMagnet = false;
+        [JsonProperty("require_approval_eject")] public bool RequireApprovalEject = true; // the terminal's "eject" (Zac)
+        [JsonProperty("require_approval_furniture")] public bool RequireApprovalFurniture = false;
         [JsonProperty("void_death_items_to_ship")] public bool VoidDeathItemsToShip = true; // at the Company building
-        [JsonProperty("cheat_detection")] public bool CheatDetection = true;
+        [JsonProperty("keep_scrap_in_ship")] public bool KeepScrapInShip = false; // not at the Company building
+        [JsonProperty("cheat_detection_disabled")] public bool CheatDetectionDisabled = false; // also "for this lobby", not saved: Detections
         [JsonProperty("cheat_detection_log_to_chat")] public bool CheatDetectionLogToChat = true; // the host's own chat
         [JsonProperty("cheat_detection_block")] public bool CheatDetectionBlock = false; // as a host
         [JsonProperty("cheat_detection_auto_kick")] public bool CheatDetectionAutoKick = false;
         [JsonProperty("cheat_detection_auto_ban")] public bool CheatDetectionAutoBan = false;
+        // Kick and ban only after this many detections of one player within this many seconds (Zac). Every one is logged.
+        [JsonProperty("cheat_detection_kick_ban_detections")] public int CheatDetectionKickBanDetections = 3;
+        [JsonProperty("cheat_detection_kick_ban_seconds")] public float CheatDetectionKickBanSeconds = 60;
         [JsonProperty("allow_item_teleporting")] public bool AllowItemTeleporting = true; // in orbit and at the Company building
         [JsonProperty("auto_load_furniture_positions")] public bool AutoLoadFurniturePositions = false;
         [JsonProperty("everybody_dies_choice")] public EverybodyDies EverybodyDiesChoice = EverybodyDies.LoseAllScrap;
@@ -60,7 +69,7 @@ namespace ServerSanity
         public List<string> AutoSuitPriority = new List<string> { "Green", "Bee", "Bunny", "Hazmat", "Orange", "Pajama", "Purple" };
 
         [JsonProperty("banned_players")] public List<RecentPlayer> BannedPlayers = new List<RecentPlayer>();
-        [JsonProperty("furniture_allowed_players")] public List<RecentPlayer> FurnitureAllowedPlayers = new List<RecentPlayer>();
+        [JsonProperty("trusted_players")] public List<RecentPlayer> TrustedPlayers = new List<RecentPlayer>();
         [JsonProperty("player_notes")] public Dictionary<string, string> PlayerNotes = new Dictionary<string, string>(); // by Steam ID
         // By the furniture's name; null: nothing saved yet.
         [JsonProperty("furniture_positions", NullValueHandling = NullValueHandling.Ignore)] public Dictionary<string, FurniturePosition> SavedFurniture;
@@ -96,7 +105,7 @@ namespace ServerSanity
             if (settings.OldEverybodyDiesEnabled == false) settings.EverybodyDiesChoice = EverybodyDies.LoseAllScrap;
             settings.OldEverybodyDiesEnabled = null;
             settings.BannedPlayers = Valid(settings.BannedPlayers);
-            settings.FurnitureAllowedPlayers = Valid(settings.FurnitureAllowedPlayers);
+            settings.TrustedPlayers = Valid(settings.TrustedPlayers);
             if (settings.AutoSuitPriority == null) settings.AutoSuitPriority = new List<string>();
             if (settings.PlayerNotes == null) settings.PlayerNotes = new Dictionary<string, string>();
             if (!exists) settings.Save();

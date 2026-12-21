@@ -10,10 +10,10 @@ on:
 permissions:
   contents: write
 
-# Menu Framework release to compile against. Bump both together: the sha256 is the one in the release DLL's file name.
+# Menu Framework release to compile against. Bump both together: the full sha256 of the release DLL (its file name has the first 8 hex of it).
 env:
-  MENU_FRAMEWORK_VERSION: v1.0.0
-  MENU_FRAMEWORK_SHA256: a43199044a5c6cdb1beb0cf19eda83a551cbecf9662ec4578e2e54a06a44e3b9
+  MENU_FRAMEWORK_VERSION: v1.0.2
+  MENU_FRAMEWORK_SHA256: a965570c851e401f275c67d954531e23f46d89b7be4f8901abf6acb840506e16
 
 jobs:
   release:
@@ -29,7 +29,7 @@ jobs:
         run: |
           mkdir -p lib
           curl -fsSL -o lib/MenuFramework.dll \
-            "https://github.com/ZacharyACoon/LethalCompany-Mod-MenuFramework/releases/download/${MENU_FRAMEWORK_VERSION}/mod_zacharyacoon_menu-framework_${MENU_FRAMEWORK_VERSION}_${MENU_FRAMEWORK_SHA256}.dll"
+            "https://github.com/ZacharyACoon/LethalCompany-Mod-MenuFramework/releases/download/${MENU_FRAMEWORK_VERSION}/mod_zacharyacoon_menu-framework_${MENU_FRAMEWORK_VERSION}_${MENU_FRAMEWORK_SHA256:0:8}.dll"
           echo "${MENU_FRAMEWORK_SHA256}  lib/MenuFramework.dll" | sha256sum -c -
 
       - name: Build (DLL and Thunderstore zip)

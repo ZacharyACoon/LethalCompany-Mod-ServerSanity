@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $dll = Get-Item "$PSScriptRoot/build/bepinex/mod_*.dll"
 $version = $dll.Name -replace '.*_v(\d+\.\d+\.\d+).*', '$1'  # Thunderstore needs plain X.Y.Z: 1.2.4-dev -> 1.2.4
-$hash = $dll.BaseName.Split('_')[-1].Substring(0, 16)
+$hash = $dll.BaseName.Split('_')[-1].Substring(0, 8)
 $stage = Join-Path ([IO.Path]::GetTempPath()) 'thunderstore'
 Copy-Item "$PSScriptRoot/src/thunderstore.io-mod_template" $stage -Recurse
 Copy-Item "$PSScriptRoot/README.md" $stage

@@ -132,6 +132,7 @@ namespace ServerSanity
     /// - End: StartOfRound.SetShipReadyToLand sets inShipPhase = true and makes the lever usable again. It runs from
     ///   AllPlayersHaveRevivedClientRpc (end of every round, company moon included) and
     ///   EndPlayersFiredSequenceClientRpc (fired / game over); the host runs both itself.
+    /// - Fired: FirePlayersAfterDeadlineClientRpc, from the end of a day or from "eject" in orbit, until the end above.
     /// - StartOfRound.Start (a new ship scene, e.g. a new lobby): not in a mission.
     /// </summary>
     internal static class MissionState
@@ -155,6 +156,18 @@ namespace ServerSanity
                 __state = LobbyListing.IsHost && __instance.inShipPhase; // StartGame returns at once unless in orbit
 
             private static void Postfix(bool __state) { if (__state) Set(true, "lever pulled"); }
+        }
+
+        /// <summary>
+        /// Being fired counts as a mission too, also when the terminal's "eject" does it in orbit. The game ends it only once
+        /// every connected player has said they've been through it (PlayerHasRevivedServerRpc), so someone who joined
+        /// partway through would keep everyone on the fired screen. The unmodded game refuses joins then (gameHasStarted).
+        /// The host runs this for everyone, and EndPlayersFiredSequenceClientRpc ends with SetShipReadyToLand (End below).
+        /// </summary>
+        [HarmonyPatch(typeof(StartOfRound), nameof(StartOfRound.FirePlayersAfterDeadlineClientRpc))]
+        private static class Fired
+        {
+            private static void Prefix() { if (LobbyListing.IsHost) Set(true, "players fired"); }
         }
 
         [HarmonyPatch(typeof(StartOfRound), "SetShipReadyToLand")]

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Newtonsoft.Json;
 
 namespace ServerSanity
@@ -13,7 +14,8 @@ namespace ServerSanity
 
     /// <summary>
     /// Most-recent-first list of players, saved in its own file:
-    /// BepInEx\config\mod_zacharyacoon_server-sanity_recent-players.json.
+    /// BepInEx\config\mod_zacharyacoon_server-sanity_recent-players.json. Players without a Steam ID (LAN, see PlayerKey) are
+    /// only kept until the game closes (Zac: they are not saved).
     /// </summary>
     internal class RecentPlayersStore
     {
@@ -43,12 +45,13 @@ namespace ServerSanity
                 Mod.Log.LogError($"Could not read {path}, saving no recent players until it's fixed: {e.Message}");
             }
             players = Settings.Valid(read);
+            players.RemoveAll(p => !PlayerKey.IsSteam(p.steamId)); // saved by an earlier version
             if (players.Count > Capacity) players.RemoveRange(Capacity, players.Count - Capacity);
         }
 
         private void Save()
         {
-            if (!unreadable) DataFile.Write(path, JsonConvert.SerializeObject(players, Formatting.Indented));
+            if (!unreadable) DataFile.Write(path, JsonConvert.SerializeObject(players.Where(p => PlayerKey.IsSteam(p.steamId)).ToList(), Formatting.Indented));
         }
 
         public IReadOnlyList<RecentPlayer> Players => players;

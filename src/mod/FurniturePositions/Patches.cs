@@ -9,7 +9,11 @@ namespace ServerSanity
     [HarmonyPatch(typeof(StartOfRound), "Start")]
     internal static class FurnitureAutoLoadPatch
     {
-        private static void Postfix() => Load();
+        private static void Postfix(StartOfRound __instance)
+        {
+            Load();
+            __instance.StartCoroutine(ShipPapers.LoadWhenReady());
+        }
 
         internal static void Load(int? only = null)
         {

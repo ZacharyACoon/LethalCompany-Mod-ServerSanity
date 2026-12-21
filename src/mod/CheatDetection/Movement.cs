@@ -17,6 +17,12 @@ namespace ServerSanity
     /// someone who hovers in place sends none, and is noticed by everything else they send meanwhile. They
     /// move at movementSpeed, a bit more downhill and after TZP, times 2.25 while sprinting, or slide at maxSlipSpeed.
     /// Falling isn't limited, so only the horizontal speed counts. Explosions, some enemies and the Cruiser push them too.
+    ///
+    /// Teleports: positions are sent reliably, in order, so a step longer than MovementTrack.LongestStep is a jump. The game's
+    /// own (entrances, the ship's teleporters, reviving, getting out of the Cruiser) run PlayerControllerB.TeleportPlayer in
+    /// every game, so also here. A few only in their own: falling out of the map (OutOfBoundsTrigger, back to the main
+    /// entrance, the ship or outside it), the end of a ladder, and back into the ship in orbit or while it lands
+    /// (StartOfRound.TeleportPlayerInShipIfOutOfRoomBounds). Any other jump is a cheat, such as "/home" to the ship.
     /// </summary>
     internal static class Movement
     {
@@ -42,6 +48,10 @@ namespace ServerSanity
         private const float TzpFor = 60; // seconds after holding it
         private const float CheckEvery = 0.2f;
 
+        // A jump is the game's own when it moved them this long before, or does so this long after (its message can come later).
+        private const float TeleportBefore = 3, TeleportAfter = 2; // seconds
+        private const float OutOfBoundsReach = 10; // meters from where the game notices that they fell out of the map
+
         private const float DownhillFor = 2; // seconds that it makes players faster, also after it
         private const float Downhill = 0.05f; // how far down for each meter
         private const float PushedFor = 3; // seconds
@@ -63,6 +73,8 @@ namespace ServerSanity
             public float Silence, SilenceEnded; // the last time nothing at all came from them for a while: how long, and when it ended
             public float CarriedUntil, TzpUntil, PushedUntil, FasterUntil;
             public float JetpackUntil; // while they fly with a jetpack, or fall after it until they land
+            public float ByGame = float.MinValue; // when the game last moved them, such as through an entrance
+            public float JumpAt, Jump; // a jump that the game hasn't moved them for (yet): when, and how far
         }
 
         private static readonly Dictionary<PlayerControllerB, Mover> movers = new Dictionary<PlayerControllerB, Mover>();
@@ -78,7 +90,7 @@ namespace ServerSanity
 
         private static void Moved(PlayerControllerB player, Vector3 position, bool grounded)
         {
-            if (!Mod.Settings.CheatDetection || !IsPlaying(StartOfRound.Instance) || !player.isPlayerControlled || player.isPlayerDead) return;
+            if (Detections.Off || !IsPlaying(StartOfRound.Instance) || !player.isPlayerControlled || player.isPlayerDead) return;
             if (LobbyListing.IsHost && sender != null && sender != player.OwnerClientId) return; // someone else moves them
             Mover mover = Get(player);
             if (grounded && !player.jetpackControls && mover.JetpackUntil > Time.realtimeSinceStartup)
@@ -104,6 +116,11 @@ namespace ServerSanity
             mover.Height += step.y;
             float down = -step.y;
             step.y = 0;
+            if (step.magnitude > MovementTrack.LongestStep && now - mover.ByGame > TeleportBefore && now >= mover.PushedUntil && !OwnGameMoves(from, to))
+            {
+                mover.JumpAt = now;
+                mover.Jump = step.magnitude;
+            }
             if (down > step.magnitude * Downhill || Sliding?.GetValue(player) is float sliding && sliding > 0) mover.FasterUntil = now + DownhillFor;
             float top = Top(player, now < mover.TzpUntil, now < mover.FasterUntil);
             if (mover.Track.TooFast(now, step.magnitude, top, now < mover.PushedUntil, quiet))
@@ -135,6 +152,7 @@ namespace ServerSanity
         {
             if (!player.inVehicleAnimation && !player.inSpecialInteractAnimation && !player.isClimbingLadder && now >= mover.CarriedUntil &&
                 now >= mover.JetpackUntil) return true;
+            mover.ByGame = now; // such as at the end of a ladder
             mover.Track.Landed();
             mover.Alive = 0;
             return false;
@@ -156,6 +174,48 @@ namespace ServerSanity
                 Mod.Log.LogInfo($"Cheat Detection: the fastest possible speed on flat ground is {top:0.0} m/s.");
             }
             return top;
+        }
+
+        /// <summary>Whether this jump is one that only their own game makes, from what the game does then.</summary>
+        private static bool OwnGameMoves(Vector3 from, Vector3 to)
+        {
+            StartOfRound round = StartOfRound.Instance;
+            if ((round.inShipPhase || !round.shipHasLanded) && round.shipInnerRoomBounds != null)
+            {
+                Bounds room = round.shipInnerRoomBounds.bounds;
+                room.Expand(2);
+                if (room.Contains(to)) return true;
+            }
+            foreach (OutOfBoundsTrigger trigger in Object.FindObjectsByType<OutOfBoundsTrigger>(FindObjectsSortMode.None))
+            {
+                Collider area = trigger != null ? trigger.GetComponent<Collider>() : null;
+                if (area != null && area.bounds.SqrDistance(from) < OutOfBoundsReach * OutOfBoundsReach) return true;
+            }
+            return false;
+        }
+
+        [HarmonyPatch(typeof(PlayerControllerB), "TeleportPlayer")]
+        private static class Teleported
+        {
+            private static void Postfix(PlayerControllerB __instance)
+            {
+                if (__instance == null || !movers.TryGetValue(__instance, out Mover mover)) return;
+                mover.ByGame = Time.realtimeSinceStartup;
+                if (Time.realtimeSinceStartup - mover.JumpAt <= TeleportAfter) mover.Jump = 0;
+            }
+        }
+
+        private static void CheckJumps(float now)
+        {
+            foreach (KeyValuePair<PlayerControllerB, Mover> each in movers)
+            {
+                Mover mover = each.Value;
+                if (mover.Jump <= 0 || now - mover.JumpAt <= TeleportAfter) continue;
+                float jump = mover.Jump;
+                mover.Jump = 0;
+                if (!Detections.Off && each.Key != null && each.Key.isPlayerControlled)
+                    Detections.Add(each.Key, "cheat teleport", "teleported", $" ({jump:0} m)", blocked: false, detail: $"{jump:0}m");
+            }
         }
 
         private static bool NothingBelow(PlayerControllerB player, Vector3 feet)
@@ -229,6 +289,7 @@ namespace ServerSanity
                     if (player.currentlyHeldObjectServer is TetraChemicalItem) Get(player).TzpUntil = now + TzpFor;
                 }
                 CheckHovering(__instance, now);
+                CheckJumps(now);
                 if (RoundManager.Instance == null) return;
                 foreach (EnemyAI enemy in RoundManager.Instance.SpawnedEnemies)
                 {
@@ -247,7 +308,7 @@ namespace ServerSanity
 
             private static void CheckHovering(StartOfRound round, float now)
             {
-                if (!Mod.Settings.CheatDetection) return;
+                if (Detections.Off) return;
                 foreach (PlayerControllerB player in round.allPlayerScripts)
                 {
                     if (!player.isPlayerControlled || player.isPlayerDead || player.IsOwner) continue;

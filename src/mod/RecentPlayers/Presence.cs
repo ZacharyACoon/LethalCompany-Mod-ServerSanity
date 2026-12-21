@@ -17,7 +17,7 @@ namespace ServerSanity
         private static readonly HashSet<ulong> left = new HashSet<ulong>();
 
         /// <summary>
-        /// Steam IDs of everyone in your current game: the players on the ship (alive or dead) plus
+        /// Steam IDs (or, in a LAN game, <see cref="PlayerKey"/>s) of everyone in your current game: the players on the ship (alive or dead) plus
         /// the Steam lobby's members (the lobby closes once you land, so both are checked).
         /// </summary>
         public static HashSet<ulong> Current()
@@ -27,9 +27,12 @@ namespace ServerSanity
             {
                 StartOfRound round = StartOfRound.Instance;
                 if (round != null && round.allPlayerScripts != null)
-                    foreach (PlayerControllerB p in round.allPlayerScripts)
-                        if (p != null && p.playerSteamId != 0 && (p.isPlayerControlled || p.isPlayerDead) && !p.disconnectedMidGame)
-                            ids.Add(p.playerSteamId);
+                    for (int i = 0; i < round.allPlayerScripts.Length; i++)
+                    {
+                        PlayerControllerB p = round.allPlayerScripts[i];
+                        ulong key = p != null ? PlayerKey.Of(p, i) : 0;
+                        if (key != 0 && (p.isPlayerControlled || p.isPlayerDead) && !p.disconnectedMidGame) ids.Add(key);
+                    }
 
                 GameNetworkManager gnm = GameNetworkManager.Instance;
                 if (gnm != null && gnm.currentLobby.HasValue)
@@ -60,6 +63,7 @@ namespace ServerSanity
             left.Clear();
             Mod.RecentPlayers.Left(ids);
             foreach (ulong id in ids) PlayerList.Seen(id);
+            PlayerList.EndSession();
         }
     }
 
@@ -67,7 +71,7 @@ namespace ServerSanity
     [HarmonyPatch(typeof(StartOfRound), "OnPlayerDC")]
     internal static class RecentPlayerLeftPatch
     {
-        // Read the Steam ID before the game clears the player's slot.
+        // Read the Steam ID (or key, in a LAN game) before the game clears the player's slot.
         private static void Prefix(StartOfRound __instance, int playerObjectNumber, out ulong __state)
         {
             __state = 0;
@@ -75,7 +79,10 @@ namespace ServerSanity
             {
                 PlayerControllerB[] all = __instance.allPlayerScripts;
                 if (all != null && playerObjectNumber >= 0 && playerObjectNumber < all.Length && all[playerObjectNumber] != null)
-                    __state = all[playerObjectNumber].playerSteamId;
+                {
+                    ulong steamId = all[playerObjectNumber].playerSteamId;
+                    if (!PlayerKey.IsYou(steamId, playerObjectNumber)) __state = PlayerKey.Of(steamId, playerObjectNumber);
+                }
             }
             catch (Exception e)
             {
@@ -87,7 +94,6 @@ namespace ServerSanity
         {
             try
             {
-                if (SteamIsMe(__state)) return;
                 Presence.PlayerLeft(__state);
             }
             catch (Exception e)
@@ -95,9 +101,6 @@ namespace ServerSanity
                 Mod.Log.LogError($"RecentPlayerLeftPatch: {e}");
             }
         }
-
-        private static bool SteamIsMe(ulong id) =>
-            Steamworks.SteamClient.IsValid && id == Steamworks.SteamClient.SteamId.Value;
     }
 
     /// <summary>You leave the game (quit to menu, or kicked).</summary>

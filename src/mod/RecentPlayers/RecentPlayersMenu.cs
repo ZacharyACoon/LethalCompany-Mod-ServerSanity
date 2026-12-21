@@ -11,19 +11,19 @@ namespace ServerSanity
     /// The Recent Players section, straight in the framework's menu:
     ///
     ///   Recent Players   Action                                Note         Seen
-    ///   Name             [slider] [(Steam)] [Kick] [Ban]       [text box]   now
-    ///   Other name       [slider] [(Steam)] [Kick] [Unban]     [text box]   5 minutes
+    ///   Name             [slider] (Steam) Kick Ban         [text box]   now
+    ///   Other name       [slider] (Steam) Kick Unban       [text box]   5 minutes
     ///
-    /// The slider is their volume. It has a speaker behind it, and lights up while they talk. The Steam logo opens their profile. Clicking anywhere else
-    /// on the line kicks them, like [Kick]. Both only work while you host and the player is in your game.
+    /// The slider is their volume. It has a speaker behind it, and lights up while they talk. The Steam logo opens their profile. Kick and Ban
+    /// kick them, and only those buttons do (Zac: a click on the rest of the line does nothing). Kick only works while you host
+    /// and the player is in your game.
     /// </summary>
     internal static class RecentPlayersMenu
     {
         private const int MostRecent = 8; // how many players are listed, or everyone in your game if that's more
         private const int LongestName = 22; // characters
 
-        // What a click is called: one of these and the player's Steam ID.
-        internal const string KickLineId = "kick_line:";
+        // What a click is called: one of these and the player's Steam ID (or PlayerKey).
         private const string KickId = "kick:";
         private const string BanId = "ban:";
         private const string UnbanId = "unban:";
@@ -53,7 +53,7 @@ namespace ServerSanity
             return MenuFramework.Menus.Header(Columns("Recent Players", "Action", "", "Note", "Seen")) + "\n" + string.Join("\n", lines);
         }
 
-        private static IEnumerable<RecentPlayer> Listed(HashSet<ulong> present) =>
+        internal static IEnumerable<RecentPlayer> Listed(HashSet<ulong> present) =>
             InOrder(Mod.RecentPlayers.Players, present).Take(Math.Max(MostRecent, Mod.RecentPlayers.Players.Count(p => IsIn(present, p))));
 
         /// <summary>Who is listed, in order, and who of them is in your game, can be kicked, and has a volume.</summary>
@@ -79,31 +79,33 @@ namespace ServerSanity
         private static string Line(RecentPlayer player, HashSet<ulong> present)
         {
             string id = player.steamId;
-            bool canKick = CanKick(id, present);
-
-            string line = NoMark + Columns(
+            return NoMark + Columns(
                 Literal(Cut(player.username, LongestName)),
                 PlayerIcons.Voice(id) + VolumeColumn + PlayerVolume.Slider(id),
                 $"{PlayerIcons.ProfileButton(id)} {KickButton(id, present)} {BanLink(id)}",
                 PlayerNotes.Box(id),
                 LastSeen(player, present));
-            return canKick ? MenuFramework.Menus.Line(KickLineId + id, line) : line;
         }
 
         private const string VolumeColumn = "<pos=29.5%>";
 
         private static string Columns(string user, string volume, string buttons, string note, string lastSeen) =>
-            $"{user}{VolumeColumn}{volume}<pos=37%>{buttons}<pos=60%>{note}<pos=87%>{lastSeen}";
+            // The buttons follow the slider in the same column, a space after it (Zac). The slider reaches up to a space before
+            // the next thing that is drawn, so the gap before the buttons sets its width.
+            $"{user}{VolumeColumn}{volume}<space=4em>{buttons}<pos=60%>{note}<pos=87%>{lastSeen}";
 
         private static bool CanKick(string steamId, HashSet<ulong> present) => LobbyListing.IsHost && present.Contains(ulong.Parse(steamId));
 
-        /// <summary>[Kick], dimmed unless you host and the player is in your game. <see cref="ClickKickOrBan"/> does it.</summary>
+        /// <summary>Kick, dimmed unless you host and the player is in your game. <see cref="ClickKickOrBan"/> does it.</summary>
         internal static string KickButton(string steamId, HashSet<ulong> present) =>
-            MenuFramework.Menus.Disabled(Link(KickId, steamId, "[Kick]"), !CanKick(steamId, present));
+            MenuFramework.Menus.Disabled(Link(KickId, steamId, "Kick"), !CanKick(steamId, present));
 
-        /// <summary>[Ban], or [Unban] for a banned player. <see cref="ClickBan"/> does what it says.</summary>
+        /// <summary>
+        /// Ban, or Unban for a banned player. <see cref="ClickBan"/> does what it says. Nothing for a player without a Steam ID
+        /// (<see cref="PlayerKey"/>): the game would let them back in, and someone else has their place next time.
+        /// </summary>
         internal static string BanLink(string steamId) =>
-            PlayerList.Banned.Contains(ulong.Parse(steamId)) ? Link(UnbanId, steamId, "[Unban]") : Link(BanId, steamId, "[Ban]");
+            !PlayerKey.IsSteam(steamId) ? "" : PlayerList.Banned.Contains(ulong.Parse(steamId)) ? Link(UnbanId, steamId, "Unban") : Link(BanId, steamId, "Ban");
 
         private static string Link(string action, string steamId, string label) => $"<link=\"{action}{steamId}\">{label}</link>";
 
@@ -123,7 +125,7 @@ namespace ServerSanity
         internal static void ClickKickOrBan(string id, IEnumerable<RecentPlayer> players)
         {
             if (!TryRead(id, out string action, out ulong player)) return;
-            if (action == KickLineId || action == KickId) PlayerFilter.Kick(player, banned: false);
+            if (action == KickId) PlayerFilter.Kick(player, banned: false);
             else ClickBan(id, players);
         }
 
@@ -132,7 +134,7 @@ namespace ServerSanity
         {
             if (!TryRead(id, out string action, out ulong player)) return;
             if (action == UnbanId) PlayerList.Banned.Remove(player);
-            else if (action == BanId)
+            else if (action == BanId && PlayerKey.IsSteam(player))
             {
                 RecentPlayer banned = players.FirstOrDefault(p => p.steamId == player.ToString());
                 if (banned == null) return;
@@ -177,6 +179,7 @@ namespace ServerSanity
         /// <summary>Opens a player's Steam profile: in the Steam overlay, or if that's off, in Steam's own window. Never in a web browser.</summary>
         private static void OpenProfile(ulong id)
         {
+            if (!PlayerKey.IsSteam(id)) return;
             try
             {
                 if (Steamworks.SteamClient.IsValid && Steamworks.SteamUtils.IsOverlayEnabled)

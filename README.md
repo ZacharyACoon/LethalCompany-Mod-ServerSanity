@@ -61,6 +61,6 @@ Needs the [Menu Framework](https://github.com/ZacharyACoon/LethalCompany-Mod-Men
 The mod version comes from git tags: a commit tagged `v1.2.3` builds as 1.2.3, later commits as 1.2.4-dev. It's used in the DLL file name. Pushing a `v1.2.3` tag to GitHub publishes a release with the DLL and Thunderstore zip.
 
 * `docker-build-bepinex-mod.ps1` builds into `build\`:
-  * `build\bepinex\mod_zacharyacoon_server-sanity_v{version}_{sha256}.dll`
+  * `build\bepinex\mod_zacharyacoon_server-sanity_v{version}_{first 8 hex of the sha256}.dll`
   * `build\thunderstore.io\lethalcompany_zacharyacoon_serversanity_v{version}_{hash}.zip`
 * `docker-build-bepinex-mod-and-install.ps1` builds, then copies the DLL into `<game>\BepInEx\plugins\` (pass `-GameDir` if the game isn't in the default Steam folder).

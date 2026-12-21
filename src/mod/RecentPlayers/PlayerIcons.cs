@@ -48,8 +48,18 @@ namespace ServerSanity
         /// </summary>
         public static string Voice(string steamId) => Link(VoiceId + steamId, "") + " ";
 
-        /// <summary>A button with the Steam logo. The logo goes between the brackets.</summary>
-        public static string ProfileButton(string steamId) => Link(ProfileId + steamId, "[  ]");
+        /// <summary>
+        /// A button with the Steam logo, over two characters that can't be seen (Zac: no brackets on buttons in a column, a
+        /// single space around it). They keep the room for the logo, and the highlight, which only covers characters that are
+        /// drawn. TextMeshPro has no </alpha>, so it's a see-through colour.
+        /// A player without a Steam ID (PlayerKey) has the logo dimmed, and nothing to click.
+        /// </summary>
+        public static string ProfileButton(string steamId) => PlayerKey.IsSteam(steamId)
+            ? Link(ProfileId + steamId, LogoRoom)
+            : MenuFramework.Menus.Disabled(Link(ProfileId + steamId, LogoRoom)); // the framework takes away the link's name
+
+        private const string LogoRoom = "<color=#00000000>##</color>";
+        private const string LogoRoomText = "##"; // the characters of LogoRoom
 
         private static string Link(string id, string text)
         {
@@ -94,6 +104,7 @@ namespace ServerSanity
             if (info == null) return;
             body.GetComponentsInChildren(false, sliders);
             string highlighted = MenuFramework.Menus.HighlightedId;
+            string player = null; // of the last voice, which comes before the profile button on its line
             for (int i = 0; i < info.linkCount && i < info.linkInfo.Length; i++)
             {
                 TMP_LinkInfo link = info.linkInfo[i];
@@ -101,16 +112,28 @@ namespace ServerSanity
                 if (first >= info.characterCount || last >= info.characterCount) continue;
 
                 string id = OwnId(link.GetLinkID());
+                if (!id.StartsWith(VoiceId, StringComparison.Ordinal) && !id.StartsWith(ProfileId, StringComparison.Ordinal))
+                {
+                    // A dimmed profile button: the framework took its name away, but its characters are still the logo's room.
+                    if (player != null && last > first && link.GetLinkText() == LogoRoomText)
+                    {
+                        Color dim = Orange;
+                        dim.a = GoneStrength;
+                        ShowOver("nosteam:" + player, SteamLogo, dim, info.characterInfo[first], info.characterInfo[last]);
+                    }
+                    continue;
+                }
                 string steamId = id.Substring(id.IndexOf(':') + 1);
-                // Black on the highlight, like the text: of the whole line, or just the button.
-                bool black = highlighted != null && (highlighted == id || highlighted == RecentPlayersMenu.KickLineId + steamId);
+                if (id.StartsWith(VoiceId, StringComparison.Ordinal)) player = steamId;
+                // Black on the button's highlight, like the text.
+                bool black = highlighted != null && highlighted == id;
                 Color color = black ? Color.black : Orange;
                 if (id.StartsWith(VoiceId, StringComparison.Ordinal))
                 {
                     ShowVoice(steamId, SliderAt(info.characterInfo[first]), black, info.characterInfo[first]);
                 }
                 else if (id.StartsWith(ProfileId, StringComparison.Ordinal) && last > first)
-                    ShowBetween(id, SteamLogo, color, info.characterInfo[first], info.characterInfo[last]);
+                    ShowOver(id, SteamLogo, color, info.characterInfo[first], info.characterInfo[last]);
             }
         }
 
@@ -129,10 +152,12 @@ namespace ServerSanity
         {
             StartOfRound round = StartOfRound.Instance;
             if (round == null || round.allPlayerScripts == null) return;
-            foreach (PlayerControllerB p in round.allPlayerScripts)
+            for (int i = 0; i < round.allPlayerScripts.Length; i++)
             {
-                if (p == null || p.playerSteamId == 0 || !(p.isPlayerControlled || p.isPlayerDead) || p.voicePlayerState == null) continue;
-                if (p.voicePlayerState.IsSpeaking && p.voicePlayerState.Amplitude > 0.005f && CanHear(p, round.audioListener)) lastHeard[p.playerSteamId] = Time.unscaledTime;
+                PlayerControllerB p = round.allPlayerScripts[i];
+                ulong key = p != null ? PlayerKey.Of(p, i) : 0; // a Steam ID, or in a LAN game the place
+                if (key == 0 || !(p.isPlayerControlled || p.isPlayerDead) || p.voicePlayerState == null) continue;
+                if (p.voicePlayerState.IsSpeaking && p.voicePlayerState.Amplitude > 0.005f && CanHear(p, round.audioListener)) lastHeard[key] = Time.unscaledTime;
             }
         }
 
@@ -208,6 +233,10 @@ namespace ServerSanity
         }
 
         /// <summary>An icon in the space between two characters.</summary>
+        private void ShowOver(string id, Func<Sprite> sprite, Color color, TMP_CharacterInfo left, TMP_CharacterInfo right) =>
+            Show(id, sprite, color, new Vector2((left.origin + right.xAdvance) / 2f, Middle(left)),
+                Vector2.one * Mathf.Min(LineHeight(left) * 0.85f, right.xAdvance - left.origin));
+
         private void ShowBetween(string id, Func<Sprite> sprite, Color color, TMP_CharacterInfo left, TMP_CharacterInfo right) =>
             Show(id, sprite, color, new Vector2((left.xAdvance + right.origin) / 2f, Middle(left)),
                 Vector2.one * Mathf.Min(LineHeight(left) * 0.85f, right.origin - left.xAdvance));

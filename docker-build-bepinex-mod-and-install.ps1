@@ -1,5 +1,5 @@
 # Builds the BepInEx mod with docker-build-bepinex-mod.ps1, then installs it into the game:
-#   <game>\BepInEx\plugins\mod_zacharyacoon_server-sanity_v{version}_{sha256}.dll
+#   <game>\BepInEx\plugins\mod_zacharyacoon_server-sanity_v{version}_{first 8 hex of the sha256}.dll
 # Needs Docker running. Close the game first.
 
 param([string]$GameDir = 'C:\Program Files (x86)\Steam\steamapps\common\Lethal Company')

@@ -36,7 +36,7 @@
   </ItemGroup>
 
   <!--
-    The mod's file name is mod_zacharyacoon_server-sanity_v{Version}_{sha256 of the DLL}.dll.
+    The mod's file name is mod_zacharyacoon_server-sanity_v{Version}_{first 8 hex of the DLL's sha256}.dll.
     - dotnet build: if the game folder has BepInEx, the DLL is copied into BepInEx\plugins,
       replacing any earlier build there. Otherwise nothing is copied. -p:Install=false never copies.
     - dotnet publish: the named DLL is also put in the publish folder (e.g. -o out).
@@ -52,7 +52,7 @@
       <Output TaskParameter="Hash" PropertyName="DllHash" />
     </GetFileHash>
     <PropertyGroup>
-      <ModDllName>mod_$(ModName)_v$(Version)_$(DllHash.ToLowerInvariant()).dll</ModDllName>
+      <ModDllName>mod_$(ModName)_v$(Version)_$(DllHash.ToLowerInvariant().Substring(0, 8)).dll</ModDllName>
     </PropertyGroup>
   </Target>
 

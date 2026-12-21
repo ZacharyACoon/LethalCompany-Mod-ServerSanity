@@ -1,6 +1,5 @@
 using System;
 using HarmonyLib;
-using Steamworks;
 
 namespace ServerSanity
 {
@@ -15,16 +14,19 @@ namespace ServerSanity
         {
             try
             {
-                if (__args.Length < 2 || !(__args[0] is ulong steamId)) return;
+                if (__args.Length < 3 || !(__args[0] is ulong steamId) || !(__args[2] is int place)) return;
                 string name = __args[1] as string;
 
-                if (SteamClient.IsValid && steamId == SteamClient.SteamId.Value) return; // skip yourself
+                // In a LAN game everyone has Steam ID 0 (checked in the game: StartOfRound.OnPlayerConnectedClientRpc), so
+                // they are known by their place instead.
+                ulong key = PlayerKey.Of(steamId, place);
+                if (key == 0 || PlayerKey.IsYou(steamId, place)) return; // skip yourself
 
                 GameNetworkManager gnm = GameNetworkManager.Instance;
                 ulong session = gnm != null && gnm.currentLobby.HasValue ? gnm.currentLobby.Value.Id.Value : 0;
 
-                Presence.Joined(steamId);
-                if (Mod.RecentPlayers.Encounter(steamId, name, session)) PlayerList.Seen(steamId, name);
+                Presence.Joined(key);
+                if (Mod.RecentPlayers.Encounter(key, name, session)) PlayerList.Seen(key, name);
             }
             catch (Exception e)
             {

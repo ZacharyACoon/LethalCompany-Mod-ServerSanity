@@ -45,7 +45,7 @@ namespace ServerSanity
                     if (!saved.TryGetValue(name, out FurniturePosition at) || at == null || at.stored || !IsAt(furniture, at)) return true;
                 foreach (UnlockableItem item in StartOfRound.Instance.unlockablesList.unlockables)
                     if (item.inStorage && !(saved.TryGetValue(item.unlockableName, out FurniturePosition at) && at != null && at.stored)) return true;
-                return false;
+                return ShipPapers.HasUnsaved(saved);
             }
         }
 
@@ -60,7 +60,7 @@ namespace ServerSanity
                     if (furniture.inUse || !saved.TryGetValue(name, out FurniturePosition to) || to == null) continue;
                     if (to.stored || (HasPlace(to) && !IsAt(furniture, to))) return true;
                 }
-                return false;
+                return ShipPapers.HasUnloaded(saved);
             }
         }
 
@@ -78,6 +78,7 @@ namespace ServerSanity
                 if (!saved.TryGetValue(item.unlockableName, out FurniturePosition at) || at == null) saved[item.unlockableName] = at = new FurniturePosition();
                 at.stored = true;
             }
+            ShipPapers.Save(saved);
             Mod.Settings.Save();
         }
 
@@ -98,6 +99,7 @@ namespace ServerSanity
                 }
                 catch (Exception e) { Mod.Log.LogError($"Could not move {name}: {e}"); }
             }
+            if (only == null) ShipPapers.Load(saved);
         }
 
         // What the game runs when someone stores furniture: it tells every player, and refuses if there is scrap on it.
@@ -123,27 +125,11 @@ namespace ServerSanity
             builder.PlaceShipObjectClientRpc(position, rotation, furniture.parentObject.GetComponent<NetworkObject>(), host);
         }
 
-        /// <summary>The clipboard and the sticky note, which only count with the Include option on.</summary>
-        internal static bool IsClipboardOrStickyNote(PlaceableShipObject furniture)
-        {
-            if (furniture == null) return false;
-            string name = (furniture.parentObject != null ? furniture.parentObject.name : furniture.name).Replace(" ", "").ToLowerInvariant();
-            return name.Contains("clipboard") || name.Contains("stickynote");
-        }
-
         private static IEnumerable<(string, PlaceableShipObject)> InShip()
         {
             List<UnlockableItem> items = StartOfRound.Instance.unlockablesList.unlockables;
             foreach (PlaceableShipObject furniture in UnityEngine.Object.FindObjectsOfType<PlaceableShipObject>())
             {
-                if (IsClipboardOrStickyNote(furniture))
-                {
-                    // Not bought, so maybe not in the game's list: saved by their own name.
-                    if (!Mod.Settings.IncludeClipboardAndStickyNote || furniture.parentObject == null || furniture.parentObject.disableObject) continue;
-                    bool listed = furniture.unlockableID >= 0 && furniture.unlockableID < items.Count;
-                    yield return (listed ? items[furniture.unlockableID].unlockableName : furniture.parentObject.name, furniture);
-                    continue;
-                }
                 if (furniture.unlockableID < 0 || furniture.unlockableID >= items.Count) continue;
                 UnlockableItem item = items[furniture.unlockableID];
                 if (item.inStorage || furniture.parentObject == null || furniture.parentObject.disableObject) continue;

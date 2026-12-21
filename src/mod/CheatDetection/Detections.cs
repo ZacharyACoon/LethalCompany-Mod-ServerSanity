@@ -9,7 +9,8 @@ namespace ServerSanity
 {
     /// <summary>
     /// What happens when a player is caught cheating: it's in the BepInEx log, with cheat_detection_log_to_chat on also in
-    /// your own chat, and with cheat_detection_auto_ban on they're banned, with the cheat added to your note about them. In
+    /// your own chat. With cheat_detection_auto_ban on they are banned once they are detected 3 times in 60 seconds (see the
+    /// settings), with the cheat added to your note about them. In
     /// someone else's game, nobody is banned or kicked.
     /// </summary>
     internal static class Detections
@@ -17,6 +18,14 @@ namespace ServerSanity
         private const string Between = ", "; // notes are a single line
 
         private static readonly MethodInfo AddChatMessage = AccessTools.Method(typeof(HUDManager), "AddChatMessage");
+
+        /// <summary>
+        /// "Disable" (Zac): off for this lobby only (the clock), never saved and on again in the next game; or off for good
+        /// (cheat_detection_disabled).
+        /// </summary>
+        internal static bool OffThisLobby;
+
+        internal static bool Off => OffThisLobby || Mod.Settings.CheatDetectionDisabled;
 
         private static StartOfRound round; // the game these players are in
         private static readonly HashSet<PlayerControllerB> toKick = new HashSet<PlayerControllerB>();
@@ -31,6 +40,8 @@ namespace ServerSanity
         internal static void Add(PlayerControllerB player, string cheat, string what, string away = "", bool blocked = true, string detail = null,
             bool acts = true)
         {
+            if (Off) return;
+            bool enough;
             // Every time, also when a cheat sends the same thing all the time.
             {
                 string did = blocked && LobbyListing.IsHost ? "Blocked" : "Detected";
@@ -43,17 +54,32 @@ namespace ServerSanity
                 Mod.Log.LogWarning($"{did} {name}{(player != null ? $" ({player.playerSteamId})" : "")}: {what}{away}{at} ({cheat}).");
                 Chat($"{did} {name}: {what}{away}{at}.");
                 string id = player != null ? SteamId(player) : null;
-                bool bans = acts && Mod.Settings.CheatDetectionAutoBan && LobbyListing.IsHost && id != null;
-                bool kicks = acts && Mod.Settings.CheatDetectionAutoKick && LobbyListing.IsHost && id != null;
+                enough = acts && LobbyListing.IsHost && player != null && Counted(player);
+                // Also players without a Steam ID (Zac): they're kicked, and only can't be put on the ban list.
+                bool bans = enough && Mod.Settings.CheatDetectionAutoBan && id != null;
+                bool kicks = enough && (Mod.Settings.CheatDetectionAutoKick || Mod.Settings.CheatDetectionAutoBan);
                 DetectionLog.Add(id, name, cheat, detail, bans ? "banned" : kicks ? "kicked" : did == "Blocked" ? "blocked" : "none");
             }
-            if (!acts || !LobbyListing.IsHost || player == null) return;
+            if (!enough) return;
             if (Mod.Settings.CheatDetectionAutoBan) Ban(player, cheat);
-            else if (Mod.Settings.CheatDetectionAutoKick && SteamId(player) != null && toKick.Add(player))
+            else if (Mod.Settings.CheatDetectionAutoKick && toKick.Add(player))
             {
                 Mod.Log.LogWarning($"Kicking {player.playerUsername} ({player.playerSteamId}): {cheat}.");
                 Chat($"Kicked {player.playerUsername}: {cheat}.");
             }
+        }
+
+        // When each player was detected lately, for kicks and bans: only after several detections in a short time (Zac).
+        private static readonly Dictionary<PlayerControllerB, Queue<float>> recent = new Dictionary<PlayerControllerB, Queue<float>>();
+
+        /// <summary>Counts this detection; whether there were enough lately to kick or ban.</summary>
+        private static bool Counted(PlayerControllerB player)
+        {
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            if (!recent.TryGetValue(player, out Queue<float> times)) recent[player] = times = new Queue<float>();
+            times.Enqueue(now);
+            while (times.Count > 0 && now - times.Peek() > Mod.Settings.CheatDetectionKickBanSeconds) times.Dequeue();
+            return times.Count >= Math.Max(1, Mod.Settings.CheatDetectionKickBanDetections);
         }
 
         /// <summary>Only in your own chat.</summary>
@@ -74,7 +100,9 @@ namespace ServerSanity
             string id = SteamId(player);
             if (id == null)
             {
-                Mod.Log.LogWarning($"Can't ban {player.playerUsername}: their Steam ID isn't known.");
+                // A LAN player, or one whose Steam ID hasn't arrived yet: nothing lasting to ban, so only kicked.
+                Mod.Log.LogWarning($"Can't ban {player.playerUsername}: their Steam ID isn't known. Kicking them instead.");
+                if (toKick.Add(player)) Chat($"Kicked {player.playerUsername}: {cheat}.");
                 return;
             }
 
@@ -97,13 +125,15 @@ namespace ServerSanity
                 if (round != __instance)
                 {
                     round = __instance;
+                    OffThisLobby = false;
                     toKick.Clear();
+                    recent.Clear();
                 }
                 if (toKick.Count == 0) return;
                 PlayerControllerB[] players = toKick.ToArray();
                 toKick.Clear();
                 foreach (PlayerControllerB player in players)
-                    PlayerFilter.Kick(player.playerSteamId, banned: PlayerList.Banned.Contains(player.playerSteamId));
+                    PlayerFilter.Kick(player, banned: player.playerSteamId != 0 && PlayerList.Banned.Contains(player.playerSteamId));
             }
         }
     }

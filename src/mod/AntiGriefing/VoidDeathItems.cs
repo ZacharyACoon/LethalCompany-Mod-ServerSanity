@@ -37,7 +37,8 @@ namespace ServerSanity
 
         private static void Prefix(PlayerControllerB __instance, bool spawnBody, int causeOfDeath)
         {
-            if (!Mod.Settings.VoidDeathItemsToShip || !LobbyListing.IsHost) return;
+            // Also with keep_scrap_in_ship on (Zac): at the Company, falling in the void is the way to take scrap off the ship.
+            if (!(Mod.Settings.VoidDeathItemsToShip || Mod.Settings.KeepScrapInShip) || !LobbyListing.IsHost) return;
             if (spawnBody || causeOfDeath != (int)CauseOfDeath.Drowning) return;
             if (StartOfRound.Instance.currentLevel.sceneName != CompanyScene) return;
             // The host's own death runs this method twice: to send it, and to handle it.
@@ -116,14 +117,14 @@ namespace ServerSanity
             }
         }
 
-        private static void Throw(PlayerControllerB player, GrabbableObject item, bool inShip, bool inShipRoom, Vector3 spot, int rotation) =>
+        internal static void Throw(PlayerControllerB player, GrabbableObject item, bool inShip, bool inShipRoom, Vector3 spot, int rotation) =>
             ThrowObjectClientRpc.Invoke(player, new object[] { inShip, inShipRoom, spot, (NetworkObjectReference)item.NetworkObject, rotation });
 
         /// <summary>
         /// The middle of the ship, relative to the ship, an inch above where the item would normally lie so it doesn't end up
         /// in the floor.
         /// </summary>
-        private static Vector3 ShipFloor(GrabbableObject item)
+        internal static Vector3 ShipFloor(GrabbableObject item)
         {
             StartOfRound round = StartOfRound.Instance;
             Vector3 floor = item.GetItemFloorPosition(round.middleOfShipNode.position); // straight down from there

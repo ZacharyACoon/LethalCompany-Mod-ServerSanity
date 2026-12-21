@@ -14,7 +14,12 @@ namespace ServerSanity
             if (StartOfRound.Instance == null || StartOfRound.Instance.localPlayerController == null) return null;
             QuickMenuManager menu = StartOfRound.Instance.localPlayerController.quickMenuManager;
             if (menu == null || menu.playerListSlots == null || !ulong.TryParse(steamId, out ulong id)) return null;
-            PlayerListSlot slot = menu.playerListSlots.FirstOrDefault(s => s != null && s.isConnected && s.playerSteamId == id);
+            // A player without a Steam ID (PlayerKey) has the slot of their place in the game.
+            int place = PlayerKey.PlaceOf(id);
+            PlayerListSlot slot = place < 0
+                ? menu.playerListSlots.FirstOrDefault(s => s != null && s.isConnected && s.playerSteamId == id)
+                : PlayerKey.Lan && place < menu.playerListSlots.Length && menu.playerListSlots[place] != null && menu.playerListSlots[place].isConnected
+                    ? menu.playerListSlots[place] : null;
             return slot?.volumeSlider;
         }
 

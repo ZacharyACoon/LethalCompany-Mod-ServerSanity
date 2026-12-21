@@ -13,11 +13,14 @@ namespace ServerSanity
         private const string PublicLobbyId = "public_lobby";
         private const string FilterPlayersId = "filter_players";
         private const string BanListId = "ban_list";
-        private const string FurnitureId = "host_only_furniture";
-        private const string AllowListId = "furniture_allow_list";
-        private const string ClipboardAndStickyNoteId = "furniture_include_clipboard_and_sticky_note";
+        private const string ApproveStoreId = "require_approval_store";
+        private const string ApproveMoonId = "require_approval_moon";
+        private const string ApproveLeverId = "require_approval_lever";
+        private const string ApproveMagnetId = "require_approval_magnet";
+        private const string ApproveEjectId = "require_approval_eject";
+        private const string ApproveFurnitureId = "require_approval_furniture";
+        private const string TrustListId = "trust_list";
         private const string LobbyId = "lobby";
-        private const string FurniturePositionsId = "furniture_positions";
         private const string EverybodyDiesId = "everybody_dies";
         private const string LoseAllScrapId = "lose_all_scrap";
         private const string LoseNewScrapId = "lose_new_scrap";
@@ -35,8 +38,10 @@ namespace ServerSanity
         private const string ResetDayNowId = "reset_day_now";
         private const string CancelVoteId = "cancel_vote_to_leave";
         private const string VoidDeathItemsId = "void_death_items_to_ship";
+        private const string KeepScrapInShipId = "keep_scrap_in_ship";
+        private const string ClearSprayPaintId = "clear_spray_paint";
         private const string SaveBackupsId = "save_backups";
-        private const string CheatDetectionId = "cheat_detection";
+        private const string CheatOffId = "cheat_detection_off_this_lobby";
         private const string CheatLogToChatId = "cheat_detection_log_to_chat";
         private const string CheatBlockId = "cheat_detection_block";
         private const string CheatAutoKickId = "cheat_detection_auto_kick";
@@ -77,10 +82,11 @@ namespace ServerSanity
 
         private static string QualityOfLifeContent() => string.Join("\n",
             Link(LobbyId, "Lobby"),
-            Link(FurniturePositionsId, "Furniture Positions"),
             Link(AutoSuitMenuId, "Auto-Suit"),
             Link(SprayPaintMenuId, "Spray Paint Color"),
-            Link(EverybodyDiesId, "If Everybody Dies"));
+            Link(EverybodyDiesId, "If Everybody Dies"),
+            ForHost(FurnitureActions()),
+            OverlapFurniture());
 
         private static string EverybodyDiesContent() => ForHost(string.Join("\n",
             Choice(LoseAllScrapId, EverybodyDies.LoseAllScrap, "Lose all scrap on the ship. (Vanilla Default)"),
@@ -93,18 +99,9 @@ namespace ServerSanity
             ForHost(LobbyType()),
             $"{ForHost(Checkbox(FilterPlayersId, Mod.Settings.FilterPlayers, "Filter Players."))} {Link(BanListId, "[Ban List]")}");
 
-        private static string FurniturePositionsContent() => string.Join("\n",
-            ForHost(FurnitureActions()),
-            ForHost(Checkbox(ClipboardAndStickyNoteId, Mod.Settings.IncludeClipboardAndStickyNote, "Include the clipboard and sticky note.")),
-            $"{ForHost(Checkbox(FurnitureId, Mod.Settings.HostOnlyFurniture, "Filter players."))} {Link(AllowListId, "[Allow List]")}",
-            OverlapFurniture());
-
         // Opened from Quality of Life, like the Ban List from its line.
         private static void OpenLobby() =>
             MenuFramework.Menus.Open("Lobby", "Who can join.", LobbyContent, Click);
-
-        private static void OpenFurniturePositions() =>
-            MenuFramework.Menus.Open("Furniture Positions", "Where furniture goes, and who can move it.", FurniturePositionsContent, Click);
 
         private static void OpenAutoSuit()
         {
@@ -153,24 +150,38 @@ namespace ServerSanity
             ForHost(string.Join("\n",
                 ResetDayNow(),
                 CancelVote(),
-                Checkbox(VoidDeathItemsId, Mod.Settings.VoidDeathItemsToShip, "Company void death items move back to ship."))),
+                ClearPaint(),
+                Checkbox(VoidDeathItemsId, Mod.Settings.VoidDeathItemsToShip, "Company void death items move back to ship."),
+                Checkbox(KeepScrapInShipId, Mod.Settings.KeepScrapInShip, "Prevent removing scrap from ship. (except at company)"))),
+            "",
+            ForHost(string.Join("\n",
+                "Require host approval to:",
+                MenuFramework.Menus.Indent(string.Join("\n",
+                    Checkbox(ApproveMoonId, Mod.Settings.RequireApprovalMoon, "change moons."),
+                    Checkbox(ApproveLeverId, Mod.Settings.RequireApprovalLever, "flip lever."),
+                    Checkbox(ApproveStoreId, Mod.Settings.RequireApprovalStore, "buy from the store."),
+                    Checkbox(ApproveMagnetId, Mod.Settings.RequireApprovalMagnet, "detach the cruiser."),
+                    Checkbox(ApproveFurnitureId, Mod.Settings.RequireApprovalFurniture, "move furniture."),
+                    Checkbox(ApproveEjectId, Mod.Settings.RequireApprovalEject, "eject the crew."))))),
+            "",
+            MenuFramework.Menus.Indent(Link(TrustListId, "Manage Trusts")),
             "",
             Link(SaveBackupsId, "Save Backups"));
 
         /// <summary>Also for in someone else's game, except the bans.</summary>
         private static string AntiCheatContent()
         {
-            bool off = !Mod.Settings.CheatDetection;
             return string.Join("\n",
-                Checkbox(CheatDetectionId, Mod.Settings.CheatDetection, "Enable cheat detection."),
-                MenuFramework.Menus.Disabled(Checkbox(CheatLogToChatId, Mod.Settings.CheatDetectionLogToChat, "Log detections to my chat."), off),
-                MenuFramework.Menus.Disabled(Checkbox(CheatBlockId, Mod.Settings.CheatDetectionBlock, "Block detected actions."), off || InSomeoneElsesGame),
-                MenuFramework.Menus.Disabled(Checkbox(CheatAutoKickId, Mod.Settings.CheatDetectionAutoKick, "Automatically kick on detections."),
-                    off || InSomeoneElsesGame),
-                MenuFramework.Menus.Disabled(Checkbox(CheatAutoBanId, Mod.Settings.CheatDetectionAutoBan, "Automatically ban on detections."),
-                    off || InSomeoneElsesGame),
-                MenuFramework.Menus.Disabled(Checkbox(AllowItemTeleportingId, Mod.Settings.AllowItemTeleporting,
-                    "Allow item teleporting/sorting in orbit and company."), off),
+                // Zac: [ ], then the clock for this lobby only, then x for good.
+                Checkbox(CheatOffId, Detections.Off, "Disable", Mod.Settings.CheatDetectionDisabled ? "x" : Clock),
+                Checkbox(CheatLogToChatId, Mod.Settings.CheatDetectionLogToChat, "Log detections to my chat."),
+                MenuFramework.Menus.Disabled(Checkbox(CheatBlockId, Mod.Settings.CheatDetectionBlock, "Attempt to block invalid actions."), InSomeoneElsesGame),
+                MenuFramework.Menus.Disabled(Checkbox(CheatAutoKickId, Mod.Settings.CheatDetectionAutoKick, $"Kick after {Mod.Settings.CheatDetectionKickBanDetections} detections in {Mod.Settings.CheatDetectionKickBanSeconds:0.#} seconds."),
+                    InSomeoneElsesGame),
+                MenuFramework.Menus.Disabled(Checkbox(CheatAutoBanId, Mod.Settings.CheatDetectionAutoBan, $"Ban after {Mod.Settings.CheatDetectionKickBanDetections} detections in {Mod.Settings.CheatDetectionKickBanSeconds:0.#} seconds."),
+                    InSomeoneElsesGame),
+                Checkbox(AllowItemTeleportingId, Mod.Settings.AllowItemTeleporting,
+                    "Allow item teleporting/sorting in orbit and company."),
                 "",
                 DetectionLog.Content());
         }
@@ -200,11 +211,19 @@ namespace ServerSanity
             return Dim($"<link=\"{CancelVoteId}\">Cancel vote to leave.{why}</link>", !can);
         }
 
+        /// <summary>Clickable while hosting a game, dimmed otherwise and while it's being done.</summary>
+        private static string ClearPaint()
+        {
+            bool can = ClearSprayPaint.InGame && !ClearSprayPaint.Busy;
+            string why = can || InSomeoneElsesGame ? "" : ClearSprayPaint.Busy ? " (clearing)" : " (not in a game)";
+            return Dim($"<link=\"{ClearSprayPaintId}\">Clear all spray paint.{why}</link>", !can);
+        }
+
         private static string FurnitureActions()
         {
             string save = Dim($"<link=\"{SaveFurnitureId}\">Save</link>", !FurniturePositions.HasUnsaved);
             string load = Dim($"<link=\"{LoadFurnitureId}\">Load</link>", !FurniturePositions.HasUnloaded);
-            return $"{save} / {load} / {Checkbox(AutoLoadFurnitureId, Mod.Settings.AutoLoadFurniturePositions, "Auto Load")}";
+            return $"Furniture Positions - {save} {load} {Checkbox(AutoLoadFurnitureId, Mod.Settings.AutoLoadFurniturePositions, "Auto-Load")}";
         }
 
         /// <summary>Until the next lever pull, also in someone else's game. Dimmed in the start menu, since it starts unchecked in every game.</summary>
@@ -270,22 +289,35 @@ namespace ServerSanity
                 case BanListId:
                     BanListMenu.Open();
                     break;
-                case FurnitureId:
-                    Mod.Settings.HostOnlyFurniture = !Mod.Settings.HostOnlyFurniture;
+                case ApproveStoreId:
+                    Mod.Settings.RequireApprovalStore = !Mod.Settings.RequireApprovalStore;
                     Mod.Settings.Save();
                     break;
-                case AllowListId:
-                    PlayerListMenu.OpenFurnitureAllowList();
-                    break;
-                case ClipboardAndStickyNoteId:
-                    Mod.Settings.IncludeClipboardAndStickyNote = !Mod.Settings.IncludeClipboardAndStickyNote;
+                case ApproveMoonId:
+                    Mod.Settings.RequireApprovalMoon = !Mod.Settings.RequireApprovalMoon;
                     Mod.Settings.Save();
+                    break;
+                case ApproveLeverId:
+                    Mod.Settings.RequireApprovalLever = !Mod.Settings.RequireApprovalLever;
+                    Mod.Settings.Save();
+                    break;
+                case ApproveMagnetId:
+                    Mod.Settings.RequireApprovalMagnet = !Mod.Settings.RequireApprovalMagnet;
+                    Mod.Settings.Save();
+                    break;
+                case ApproveEjectId:
+                    Mod.Settings.RequireApprovalEject = !Mod.Settings.RequireApprovalEject;
+                    Mod.Settings.Save();
+                    break;
+                case ApproveFurnitureId:
+                    Mod.Settings.RequireApprovalFurniture = !Mod.Settings.RequireApprovalFurniture;
+                    Mod.Settings.Save();
+                    break;
+                case TrustListId:
+                    TrustListMenu.Open();
                     break;
                 case LobbyId:
                     OpenLobby();
-                    break;
-                case FurniturePositionsId:
-                    OpenFurniturePositions();
                     break;
                 case EverybodyDiesId:
                     OpenEverybodyDies();
@@ -337,6 +369,13 @@ namespace ServerSanity
                 case CancelVoteId:
                     VoteToLeave.Cancel();
                     break;
+                case ClearSprayPaintId:
+                    ClearSprayPaint.Clear();
+                    break;
+                case KeepScrapInShipId:
+                    Mod.Settings.KeepScrapInShip = !Mod.Settings.KeepScrapInShip;
+                    Mod.Settings.Save();
+                    break;
                 case VoidDeathItemsId:
                     Mod.Settings.VoidDeathItemsToShip = !Mod.Settings.VoidDeathItemsToShip;
                     Mod.Settings.Save();
@@ -344,9 +383,19 @@ namespace ServerSanity
                 case SaveBackupsId:
                     SaveBackupsMenu.Open();
                     break;
-                case CheatDetectionId:
-                    Mod.Settings.CheatDetection = !Mod.Settings.CheatDetection;
-                    Mod.Settings.Save();
+                case CheatOffId:
+                    if (Mod.Settings.CheatDetectionDisabled)
+                    {
+                        Mod.Settings.CheatDetectionDisabled = false;
+                        Detections.OffThisLobby = false;
+                        Mod.Settings.Save();
+                    }
+                    else if (Detections.OffThisLobby)
+                    {
+                        Mod.Settings.CheatDetectionDisabled = true;
+                        Mod.Settings.Save();
+                    }
+                    else Detections.OffThisLobby = true; // never saved
                     break;
                 case CheatLogToChatId:
                     Mod.Settings.CheatDetectionLogToChat = !Mod.Settings.CheatDetectionLogToChat;

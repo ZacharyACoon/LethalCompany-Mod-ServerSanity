@@ -61,6 +61,12 @@ namespace ServerSanity
 
         internal static bool IsExecuting(NetworkBehaviour target) => Executing.Equals(RpcStage.GetValue(target));
 
+        /// <summary>As the game's method does first. Needed before sending anything from the middle of a request.</summary>
+        internal static void StopExecuting(NetworkBehaviour target) => RpcStage.SetValue(target, Sending);
+
+        /// <summary>The client whose request the host is handling right now. Null: none.</summary>
+        internal static ulong? SenderId => Sender.Current;
+
         private static readonly FieldInfo RpcStage = AccessTools.Field(typeof(NetworkBehaviour), "__rpc_exec_stage");
         private static readonly object Sending = Enum.ToObject(RpcStage.FieldType, 0);
         private static readonly object Executing = Enum.ToObject(RpcStage.FieldType, 1);
@@ -439,7 +445,7 @@ namespace ServerSanity
         internal static bool RefuseFurniture(ulong client, string action)
         {
             PlayerControllerB player = Player(client);
-            if (!Mod.Settings.CheatDetection || player == null) return false;
+            if (Detections.Off || player == null) return false;
             Reach.Closest = float.MaxValue;
             if (Reach.NearShip(player)) return false;
             Detected(player, $"furniture.{action}", $"did a furniture {action}", FromAway,
@@ -574,7 +580,7 @@ namespace ServerSanity
             {
                 StartOfRound round = StartOfRound.Instance;
                 PlayerControllerB you = GameNetworkManager.Instance != null ? GameNetworkManager.Instance.localPlayerController : null;
-                if (!Mod.Settings.CheatDetection || round == null || you == null || echo.Ignore != null && echo.Ignore(target, args)) return;
+                if (Detections.Off || round == null || you == null || echo.Ignore != null && echo.Ignore(target, args)) return;
                 PlayerControllerB player = null;
                 if (echo.Who != null)
                 {
@@ -600,7 +606,7 @@ namespace ServerSanity
             private static bool Refuse(NetworkBehaviour target, Request request, object[] args)
             {
                 PlayerControllerB player = Player(Sender.Current);
-                if (!Mod.Settings.CheatDetection || player == null) return false;
+                if (Detections.Off || player == null) return false;
                 Reach.Closest = float.MaxValue;
                 // Not out of someone else's hands, though a sorting mod can be a moment too late for an item: that's no cheat.
                 bool sorting = Mod.Settings.AllowItemTeleporting && Reach.InOrbitOrCompany && movesItems.Contains(request.Method);
@@ -618,7 +624,7 @@ namespace ServerSanity
                 if (!Mod.Settings.CheatDetectionBlock || request.OnlyLogged && TargetOf(request, target, args) == player)
                 {
                     if (stuffing) Detections.Add(player, cheat, what, blocked: false);
-                    else if (!sorting) Detected(player, request, target, args, blocked: false, acts: acts);
+                    else Detected(player, request, target, args, blocked: false, acts: acts); // also out of someone's hands while sorting
                     return false;
                 }
 
@@ -626,7 +632,7 @@ namespace ServerSanity
                 try
                 {
                     if (stuffing) Detections.Add(player, cheat, what);
-                    else if (!sorting) Detected(player, request, target, args, acts: acts);
+                    else Detected(player, request, target, args, acts: acts); // every block is logged (Zac)
                     request.Refused?.Invoke(player, target, args);
                     if (request.Passed) Forwarding.Refused = true;
                 }

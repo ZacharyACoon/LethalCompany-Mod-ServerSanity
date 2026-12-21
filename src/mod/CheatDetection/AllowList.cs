@@ -19,15 +19,15 @@ namespace ServerSanity
     ///
     /// Game code (the installed game, checked): who sends each of these, and what it says.
     /// - A monster catching, hitting or grabbing a player is sent by that player's own game, with their own number.
-    /// - What a monster decides, and how it moves, is sent by the game of whoever the monster belongs to; some of it, like
-    ///   noticing a player, also by the games of players near it.
+    /// - What a monster decides, and how it moves, is sent by the game of whoever the monster belongs to. But every game
+    ///   decides some of it for itself, from any distance: when an eyeless dog hears a noise, each one takes it over.
+    /// - After a round, every game makes all players stand up (StartOfRound.ReviveDeadPlayers), and sends that for each.
     /// - An item is used, dropped, charged, ... by whoever holds it.
     /// - The newer kind of request ("Rpc") says itself who sent it, so that can't be trusted: the host is told by its
     ///   connection instead. The host also passes those on to everyone else, which a refused one isn't.
     /// </summary>
     internal static partial class RemoteInteraction
     {
-        private const float Noticed = 60; // meters a monster's doings can come from a player who isn't its owner
         private const float OnPad = 10; // meters from the inverse teleporter
         private const string Unlisted = "remote";
 
@@ -37,9 +37,6 @@ namespace ServerSanity
 
         /// <summary>The sender is that player.</summary>
         private static readonly Rule IsThem = (player, target, _) => target == player;
-
-        /// <summary>A monster: it's theirs, or it's near them.</summary>
-        private static readonly Rule Enemy = (player, enemy, _) => Owns(player, enemy) || Reach.Near(player, enemy, Noticed);
 
         /// <summary>An item: they hold it, or it's nobody's and near them.</summary>
         private static readonly Rule Holds = (player, target, _) =>
@@ -126,7 +123,7 @@ namespace ServerSanity
             }, "enemy.control", "grew Cadaver plants", OwnsIt);
             Allow(new[] { "CadaverGrowthAI.HealInfectionSyncRpc", "CadaverGrowthAI.AddToTimeSpentInPlantsRpc" }, "enemy.control", "changed {0}", Any);
 
-            // What monsters do.
+            // What monsters do, from any distance. What they do to players is checked above.
             Allow(new[]
             {
                 "EnemyAI.SwitchToBehaviourServerRpc", "EnemyAI.SyncAgentMaskSwimmingRpc", "EnemyAI.UpdateEnemyRotationServerRpc",
@@ -160,7 +157,7 @@ namespace ServerSanity
                 "PumaAI.SyncMovementVelocityRpc", "PumaAI.SyncStalkingFrozenRpc", "PumaAI.SyncStalkingChargeRpc", "PumaAI.SyncHidingQuicklyRpc",
                 "RadMechAI.SetExplosionServerRpc", "RedLocustBees.SyncLastKnownHivePositionServerRpc", "RedLocustBees.EnterAttackZapModeServerRpc",
                 "SpringManAI.SetCoilheadOnCooldownServerRpc", "StingrayAI.CreateSlimeRpc",
-            }, "enemy.control", "controlled {0}", Enemy);
+            }, "enemy.control", "controlled {0}", Any);
             Allow("EnemyAI.KillEnemyServerRpc", "enemy.kill", "killed {0}", OwnsIt); // only sent by the game it belongs to
             Allow("RoundManager.DespawnEnemyServerRpc", "enemy.despawn", "despawned a monster", Never); // only the host's game does
             // A door opened by a monster near it, or by the haunting of a player near it.
@@ -177,29 +174,35 @@ namespace ServerSanity
                 "HauntedMaskItem.CreateMimicServerRpc", "PatcherTool.ShockPatcherToolServerRpc", "PatcherTool.StopShockingServerRpc",
                 "SprayPaintItem.SyncKillingWeedRpc", "SprayPaintItem.SyncKillingCadaverPlantRpc", "SprayPaintItem.StopKillingCadaverPlantServerRpc",
                 "SprayPaintItem.StopKillingWeedServerRpc", "SprayPaintItem.KillWeedRpc", "SprayPaintItem.KillCadaverPlantRpc",
-                "StunGrenadeItem.SetExplodeOnThrowServerRpc", "WalkieTalkie.PlayWallAudioRpc",
             }, "item.use", "used {0}", Holds);
             Allow("GrabbableObject.ChangeOwnershipOfPropServerRpc", "item.own", "took over {0}", Never); // the game never sends it
             Allow("RagdollGrabbableObject.GetBodyIdRpc", "item.use", "used {0}", Any);
             Allow(new[] { "RadarBoosterItem.RadarBoosterFlashServerRpc", "RadarBoosterItem.PingRadarBoosterServerRpc" }, "item.use", "used {0}",
                 Either(Holds, (player, _, __) => Reach.OnTerminal(player)));
-            Allow("SoccerBallProp.KickBallServerRpc", "item.kick", "kicked {0}", Both(Self(1), (player, ball, _) => Reach.Near(player, ball)), Them(1));
+            // Every game sends these, for its own player: asking the host whether an egg will explode when someone holds
+            // one, which the host decides. And kicking a ball that anyone ran into.
+            Allow("StunGrenadeItem.SetExplodeOnThrowServerRpc", "item.use", "used {0}", Any);
+            // At the Company, every game plays the wall sound for every walkie-talkie that is on, wherever it is.
+            Allow("WalkieTalkie.PlayWallAudioRpc", "item.use", "used {0}", Any);
+            Allow("SoccerBallProp.KickBallServerRpc", "item.kick", "kicked {0}", Both(Self(1), (_, ball, __) =>
+                StartOfRound.Instance.allPlayerScripts.Any(p => p.isPlayerControlled && !p.isPlayerDead && Reach.Near(p, ball))), Them(1));
 
             // Players: each one's own game speaks for them.
             Allow(new[]
             {
-                "PlayerControllerB.SyncCrouchingClientRpc", "PlayerControllerB.UpdatePlayerPositionRpc", "PlayerControllerB.LandFromJumpRpc",
+                "PlayerControllerB.UpdatePlayerPositionRpc", "PlayerControllerB.LandFromJumpRpc",
                 "PlayerControllerB.ShovePlayerRpc", "PlayerControllerB.DropAllHeldItemsRpc", "PlayerControllerB.DropAllHeldItemsNonexactRpc",
                 "PlayerControllerB.DisableInVehicleAnimationServerRpc", "PlayerControllerB.SendNewPlayerValuesServerRpc",
             }, "player.control", "acted as {0}", IsThem);
+            Allow("PlayerControllerB.SyncCrouchingClientRpc", "player.control", "acted as {0}", Either(IsThem, (_, __, args) => !(bool)args[0])); // standing up
             Allow("InteractTrigger.StopUsingServerRpc", "object.use", "stopped {1} using {0}", Self(0), Them(0));
             Allow("ShipAlarmCord.StopPullingCordServerRpc", "horn.use", "stopped {1} pulling the loud horn", Self(0), Them(0));
 
             // The ship and the terminal.
             Allow("ShipTeleporter.TeleportPlayerOutServerRpc", "teleporter.teleport", "teleported {1} with the inverse teleporter", OnTheTeleporter, Them(0));
             Allow("ShipTeleporter.TeleportPlayerBodyOutServerRpc", "teleporter.teleport", "teleported the body of {1} with the inverse teleporter", OnTheTeleporter, Them(0));
-            Allow("ManualCameraRenderer.SwitchRadarTargetServerRpc", "monitor.switch", "switched the ship's monitor",
-                (player, _, __) => Reach.NearShip(player) || Reach.OnTerminal(player));
+            // Every game moves the monitor on when its player is gone, at landing and at the end of a round.
+            Allow("ManualCameraRenderer.SwitchRadarTargetServerRpc", "monitor.switch", "switched the ship's monitor", Any);
             Allow("MoveToExitSpecialAnimation.PowerSurgeChairServerRpc", "object.use", "shocked {0}", Within(30));
             Allow(new[] { "Terminal.PlayTerminalAudioServerRpc", "Terminal.SyncTerminalValuesServerRpc" }, "terminal.use", "used the terminal", NearIt);
             Allow(new[] { "EntranceTeleport.SyncStartOpeningDoorRpc", "EntranceTeleport.SyncFinishOpeningEntranceRpc" }, "entrance.use", "used an entrance", NearItsTrigger);
@@ -263,7 +266,6 @@ namespace ServerSanity
                 ("StartOfRound.Debug_SyncSetTimeScaleRpc", "debug menu only"), ("StartOfRound.SwitchIsInsideFactoryRpc", "debug menu only"),
                 ("DoorLock.OpenDoorAsEnemyServerRpc", "no monster at door"), ("DoorLock.CloseDoorNonPlayerServerRpc", "no monster at door"),
                 ("ShipTeleporter.TeleportPlayerOutServerRpc", "not on teleporter"), ("ShipTeleporter.TeleportPlayerBodyOutServerRpc", "not on teleporter"),
-                ("ManualCameraRenderer.SwitchRadarTargetServerRpc", "not in ship"),
                 ("TimeOfDay.SetShipLeaveEarlyServerRpc", "alive or voted twice"),
                 ("HUDManager.AddTextMessageServerRpc", "not a game message"),
             })
