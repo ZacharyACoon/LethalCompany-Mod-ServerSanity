@@ -4,7 +4,7 @@ using Unity.Netcode;
 
 namespace ServerSanity
 {
-    /// <summary>The mod's entries in the framework's menu (the Esc menu, and Mods in the start menu): the recent players and the submenus. The framework starts each clickable line with "> ". All of it is for the host, except the recent players, Auto-Suit, choosing a spray paint color, overlapping furniture and most of Anti-Cheat; in someone else's game the submenus still open, with the host's options dimmed.</summary>
+    /// <summary>The mod's entries in the framework's menu (the Esc menu, and Mods in the start menu): the recent players and the submenus. The framework starts each clickable line with "> ". All of it is for the host, except the recent players, Auto-Suit, overlapping furniture, stopping sounds and most of Anti-Cheat; in someone else's game the submenus still open, with the host's options dimmed.</summary>
     internal static class ServerSanityMenu
     {
         // What a click on each line is called.
@@ -17,21 +17,23 @@ namespace ServerSanity
         private const string ApproveMoonId = "require_approval_moon";
         private const string ApproveLeverId = "require_approval_lever";
         private const string ApproveMagnetId = "require_approval_magnet";
-        private const string ApproveEjectId = "require_approval_eject";
+        private const string NotifyHostId = "notify_host";
         private const string ApproveFurnitureId = "require_approval_furniture";
         private const string TrustListId = "trust_list";
+        private const string ApproveLandId = "require_approval_land";
+        private const string ApproveTakeOffId = "require_approval_take_off";
+        private const string AllowTakeOffAfter9Id = "allow_take_off_after_9am";
+        private const string AllowCompanyOnDeadlineId = "allow_company_on_deadline";
+        private const string AllowLandAtCompanyId = "allow_land_at_company";
+        private const string AllowLandAfterMoonApprovalId = "allow_land_after_moon_approval";
+        private const string HostApprovalMenuId = "host_approval_menu";
         private const string LobbyId = "lobby";
         private const string EverybodyDiesId = "everybody_dies";
         private const string LoseAllScrapId = "lose_all_scrap";
+        private const string KeepScrapId = "keep_scrap";
         private const string LoseNewScrapId = "lose_new_scrap";
         private const string KeepNewScrapId = "keep_new_scrap";
         private const string ResetDayId = "reset_day";
-        private const string SprayPaintMenuId = "spray_paint_menu";
-        private const string SprayPaintId = "spray_paint_color";
-        private const string PurplePaintId = "spray_paint_purple";
-        private const string GreenPaintId = "spray_paint_green";
-        private const string RedPaintId = "spray_paint_red";
-        private const string YellowPaintId = "spray_paint_yellow";
         private const string AutoSuitMenuId = "auto_suit_menu";
         private const string AutoSuitId = "auto_suit";
         internal const string SuitRowPrefix = "auto_suit_row:"; // and the suit's name
@@ -40,6 +42,7 @@ namespace ServerSanity
         private const string VoidDeathItemsId = "void_death_items_to_ship";
         private const string KeepScrapInShipId = "keep_scrap_in_ship";
         private const string ClearSprayPaintId = "clear_spray_paint";
+        private const string StopSoundsId = "stop_sounds";
         private const string SaveBackupsId = "save_backups";
         private const string CheatOffId = "cheat_detection_off_this_lobby";
         private const string CheatLogToChatId = "cheat_detection_log_to_chat";
@@ -50,6 +53,11 @@ namespace ServerSanity
         private const string SaveFurnitureId = "save_furniture_positions";
         private const string LoadFurnitureId = "load_furniture_positions";
         private const string AutoLoadFurnitureId = "auto_load_furniture_positions";
+        private const string SaveScrapId = "save_scrap_pile";
+        private const string AutoPileScrapId = "auto_pile_scrap";
+        private const string SaveToolsId = "save_tool_pile";
+        private const string LoadToolsId = "load_tool_piles";
+        private const string AutoPileToolsId = "auto_pile_tools";
         private const string OverlapFurnitureId = "overlap_furniture";
 
         // A clock showing 3, for what turns itself off again. The menu's font has it; it has no hourglass or clock emoji.
@@ -83,23 +91,63 @@ namespace ServerSanity
         private static string QualityOfLifeContent() => string.Join("\n",
             Link(LobbyId, "Lobby"),
             Link(AutoSuitMenuId, "Auto-Suit"),
-            Link(SprayPaintMenuId, "Spray Paint Color"),
             Link(EverybodyDiesId, "If Everybody Dies"),
-            ForHost(FurnitureActions()),
-            OverlapFurniture());
+            "",
+            FurnitureActions(),
+            "",
+            ToolPiles(),
+            "",
+            ScrapPile());
 
-        private static string EverybodyDiesContent() => ForHost(string.Join("\n",
-            Choice(LoseAllScrapId, EverybodyDies.LoseAllScrap, "Lose all scrap on the ship. (Vanilla Default)"),
-            Choice(LoseNewScrapId, EverybodyDies.LoseNewScrap, "Keep scrap from previous days."),
-            Choice(KeepNewScrapId, EverybodyDies.KeepNewScrap, "Keep all scrap that made it to the ship."),
-            Choice(ResetDayId, EverybodyDies.ResetDay, "Reset the day entirely.")));
+        /// <summary>Zac's layout. The two options under "Keep scrap:" are dimmed while it isn't chosen.</summary>
+        private static string EverybodyDiesContent()
+        {
+            var s = Mod.Settings;
+            string Keep(string id, EverybodyDies choice, string label) =>
+                Dim(MenuFramework.Menus.Indent(Radio(id, s.KeepScrapChoice == choice, label)), !s.KeepsScrap);
+            return ForHost(string.Join("\n",
+                Radio(LoseAllScrapId, s.EverybodyDiesChoice == EverybodyDies.LoseAllScrap, "Lose all scrap. (Vanilla Default)"),
+                Radio(KeepScrapId, s.KeepsScrap, "Keep scrap:"),
+                Keep(LoseNewScrapId, EverybodyDies.LoseNewScrap, "from previous days."),
+                Keep(KeepNewScrapId, EverybodyDies.KeepNewScrap, "on ship."),
+                Radio(ResetDayId, s.EverybodyDiesChoice == EverybodyDies.ResetDay, "Reset the day entirely.")));
+        }
 
         private static string LobbyContent() => string.Join("\n",
             ForHost(Checkbox(AllowJoinsId, Mod.Settings.AllowJoinsInOrbit, "Allow players to join in orbit.")),
             ForHost(LobbyType()),
-            $"{ForHost(Checkbox(FilterPlayersId, Mod.Settings.FilterPlayers, "Filter Players."))} {Link(BanListId, "[Ban List]")}");
+            $"{ForHost(Checkbox(FilterPlayersId, Mod.Settings.FilterPlayers, "Filter Players."))} {MenuFramework.Menus.Submenu(BanListId, "Ban List")}");
 
         // Opened from Quality of Life, like the Ban List from its line.
+        private static void OpenHostApproval() =>
+            MenuFramework.Menus.Open("Require Host Approval", "What players need the host's approval or trust for.", HostApprovalContent, Click);
+
+        /// <summary>Zac's layout. Under an unticked option, its own options are dimmed: they don't apply.</summary>
+        private static string HostApprovalContent()
+        {
+            var s = Mod.Settings;
+            string Indent(string text, int levels) => MenuFramework.Menus.Indent(text, levels);
+            return string.Join("\n",
+                ForHost(string.Join("\n",
+                    "Require the host's approval or trust to:",
+                    Indent(Checkbox(ApproveLeverId, s.RequireApprovalLever, "flip lever."), 1),
+                    // Each line dimmed on its own: dimming inside a dimmed part would end it early. Under an unticked option, its own
+                    // show unticked too (Zac); their settings are kept.
+                    Dim(Indent(Checkbox(ApproveLandId, s.RequireApprovalLever && s.RequireApprovalLand, "to land."), 2), !s.RequireApprovalLever),
+                    Dim(Indent(Checkbox(AllowLandAtCompanyId, s.RequireApprovalLever && s.RequireApprovalLand && s.AllowLandAtCompany, "but allow at company."), 3), !s.RequireApprovalLever || !s.RequireApprovalLand),
+                    Dim(Indent(Checkbox(AllowLandAfterMoonApprovalId, s.RequireApprovalLever && s.RequireApprovalLand && s.AllowLandAfterMoonApproval, "but allow if just allowed to change moons."), 3), !s.RequireApprovalLever || !s.RequireApprovalLand),
+                    Dim(Indent(Checkbox(ApproveTakeOffId, s.RequireApprovalLever && s.RequireApprovalTakeOff, "to take off."), 2), !s.RequireApprovalLever),
+                    Dim(Indent(Checkbox(AllowTakeOffAfter9Id, s.RequireApprovalLever && s.RequireApprovalTakeOff && s.AllowTakeOffAfter9, "but allow after 9am, if everybody (alive) is back on ship."), 3),
+                        !s.RequireApprovalLever || !s.RequireApprovalTakeOff),
+                    Indent(Checkbox(ApproveMoonId, s.RequireApprovalMoon, "change moons."), 1),
+                    Dim(Indent(Checkbox(AllowCompanyOnDeadlineId, s.RequireApprovalMoon && s.AllowCompanyOnDeadline, "but allow to company on deadline."), 2), !s.RequireApprovalMoon),
+                    Indent(Checkbox(ApproveStoreId, s.RequireApprovalStore, "buy from the store."), 1),
+                    Indent(Checkbox(ApproveFurnitureId, s.RequireApprovalFurniture, "move furniture."), 1),
+                    Indent(Checkbox(ApproveMagnetId, s.RequireApprovalMagnet, "detach the cruiser."), 1))),
+                "",
+                Link(TrustListId, "Manage Trusts"));
+        }
+
         private static void OpenLobby() =>
             MenuFramework.Menus.Open("Lobby", "Who can join.", LobbyContent, Click);
 
@@ -112,22 +160,6 @@ namespace ServerSanity
         private static void OpenEverybodyDies() =>
             MenuFramework.Menus.Open("If Everybody Dies", "What happens at the end of the day.", EverybodyDiesContent, Click);
 
-        private static void OpenSprayPaint() =>
-            MenuFramework.Menus.Open("Spray Paint Color", "Choose the spray paint color to be delivered at the next moon.", SprayPaintContent, Click);
-
-        /// <summary>The checkbox is only for while hosting; the color can be chosen anywhere, also while it's unchecked. All of it is dimmed while hosting the weekly challenge moon.</summary>
-        private static string SprayPaintContent()
-        {
-            bool challenge = LobbyListing.IsHost && SprayPaint.ChallengeMoon;
-            string why = challenge ? " (challenge moon)" : "";
-            string colors = string.Join("\n",
-                Color(PurplePaintId, SprayPaintColor.Purple, "Purple"),
-                Color(GreenPaintId, SprayPaintColor.Green, "Green"),
-                Color(RedPaintId, SprayPaintColor.Red, "Red"),
-                Color(YellowPaintId, SprayPaintColor.Yellow, "Yellow"));
-            return MenuFramework.Menus.Disabled(Checkbox(SprayPaintId, Mod.Settings.SprayPaintColorEnabled, $"Next moon spray paint color:{why}"), !LobbyListing.IsHost || challenge) +
-                "\n" + MenuFramework.Menus.Disabled(MenuFramework.Menus.Indent(colors), challenge);
-        }
 
         /// <summary>
         /// The suits, the first choice first, each a line to drag up or down (<see cref="AutoSuitDrag"/>), with an arrow for
@@ -138,7 +170,7 @@ namespace ServerSanity
             var names = AutoSuit.Names();
             string suits = string.Join("\n", names.Select((name, i) =>
                 MenuFramework.Menus.Line(SuitRowPrefix + name, $"{SuitArrow(i, names.Count)} {name}")));
-            return Checkbox(AutoSuitId, Mod.Settings.AutoSuitEnabled, "Automatically put the first available suit in order of preference.") +
+            return Checkbox(AutoSuitId, Mod.Settings.AutoSuitEnabled, "Auto suit up in order of available preference.") +
                 "\n" + MenuFramework.Menus.Indent(suits);
         }
 
@@ -150,21 +182,14 @@ namespace ServerSanity
             ForHost(string.Join("\n",
                 ResetDayNow(),
                 CancelVote(),
-                ClearPaint(),
-                Checkbox(VoidDeathItemsId, Mod.Settings.VoidDeathItemsToShip, "Company void death items move back to ship."),
-                Checkbox(KeepScrapInShipId, Mod.Settings.KeepScrapInShip, "Prevent removing scrap from ship. (except at company)"))),
+                ClearPaint())),
+            StopAllSounds(),
             "",
+            Link(HostApprovalMenuId, "Require Host Approval"),
             ForHost(string.Join("\n",
-                "Require host approval to:",
-                MenuFramework.Menus.Indent(string.Join("\n",
-                    Checkbox(ApproveMoonId, Mod.Settings.RequireApprovalMoon, "change moons."),
-                    Checkbox(ApproveLeverId, Mod.Settings.RequireApprovalLever, "flip lever."),
-                    Checkbox(ApproveStoreId, Mod.Settings.RequireApprovalStore, "buy from the store."),
-                    Checkbox(ApproveMagnetId, Mod.Settings.RequireApprovalMagnet, "detach the cruiser."),
-                    Checkbox(ApproveFurnitureId, Mod.Settings.RequireApprovalFurniture, "move furniture."),
-                    Checkbox(ApproveEjectId, Mod.Settings.RequireApprovalEject, "eject the crew."))))),
-            "",
-            MenuFramework.Menus.Indent(Link(TrustListId, "Manage Trusts")),
+                Checkbox(NotifyHostId, Mod.Settings.NotifyHost, "Notify when players perform major actions."),
+                Checkbox(KeepScrapInShipId, Mod.Settings.KeepScrapInShip, "Prevent removing scrap from ship. (except at company)"),
+                Checkbox(VoidDeathItemsId, Mod.Settings.VoidDeathItemsToShip, "Company void death items move back to ship."))),
             "",
             Link(SaveBackupsId, "Save Backups"));
 
@@ -188,6 +213,9 @@ namespace ServerSanity
 
         private static string Link(string id, string label) => $"<link=\"{id}\">{label}</link>";
 
+        /// <summary>A button that does something, rather than opening a menu: the framework puts it in brackets (Zac).</summary>
+        private static string Button(string id, string label) => MenuFramework.Menus.Button(id, label);
+
         /// <summary>Dimmed while in someone else's game, where it would do nothing. Links to submenus stay outside it, so they can still be browsed.</summary>
         private static string ForHost(string text) => MenuFramework.Menus.Disabled(text, InSomeoneElsesGame);
 
@@ -200,7 +228,7 @@ namespace ServerSanity
         {
             bool can = ResetDay.CanResetNow;
             string why = can || InSomeoneElsesGame ? "" : ResetDay.Landed ? " (not on this moon)" : " (not landed)";
-            return Dim($"<link=\"{ResetDayNowId}\">Reset the day now.{why}</link>", !can);
+            return Dim(Button(ResetDayNowId, "Reset the day now.") + why, !can);
         }
 
         /// <summary>Clickable while there is a vote to cancel, dimmed otherwise.</summary>
@@ -208,40 +236,53 @@ namespace ServerSanity
         {
             bool can = VoteToLeave.CanCancel;
             string why = can || InSomeoneElsesGame ? "" : " (not voted)";
-            return Dim($"<link=\"{CancelVoteId}\">Cancel vote to leave.{why}</link>", !can);
+            return Dim(Button(CancelVoteId, "Cancel vote to leave.") + why, !can);
         }
 
         /// <summary>Clickable while hosting a game, dimmed otherwise and while it's being done.</summary>
         private static string ClearPaint()
         {
             bool can = ClearSprayPaint.InGame && !ClearSprayPaint.Busy;
-            string why = can || InSomeoneElsesGame ? "" : ClearSprayPaint.Busy ? " (clearing)" : " (not in a game)";
-            return Dim($"<link=\"{ClearSprayPaintId}\">Clear all spray paint.{why}</link>", !can);
+            string why = can || InSomeoneElsesGame ? "" : ClearSprayPaint.Busy ? " (clearing)" : ""; // not in a game: only dimmed (Zac)
+            return Dim(Button(ClearSprayPaintId, "Clear all spray paint.") + why, !can);
         }
+
+        /// <summary>Clickable in any game, also someone else's: it's only for this player.</summary>
+        private static string StopAllSounds() =>
+            MenuFramework.Menus.Disabled(Button(StopSoundsId, "Stop stuck sounds for me."), !StopSounds.InGame);
 
         private static string FurnitureActions()
         {
-            string save = Dim($"<link=\"{SaveFurnitureId}\">Save</link>", !FurniturePositions.HasUnsaved);
-            string load = Dim($"<link=\"{LoadFurnitureId}\">Load</link>", !FurniturePositions.HasUnloaded);
-            return $"Furniture Positions - {save} {load} {Checkbox(AutoLoadFurnitureId, Mod.Settings.AutoLoadFurniturePositions, "Auto-Load")}";
+            string forHost = ForHost(string.Join("\n",
+                Dim(Button(SaveFurnitureId, "Save"), !FurniturePositions.HasUnsaved),
+                Dim(Button(LoadFurnitureId, "Load"), !FurniturePositions.HasUnloaded),
+                Checkbox(AutoLoadFurnitureId, Mod.Settings.AutoLoadFurniturePositions, "Auto-Load")));
+            // Never dimmed as a whole: overlapping is also for in someone else's game.
+            return "Furniture Positions\n" + MenuFramework.Menus.Indent(forHost + "\n" + OverlapFurniture());
+        }
+
+        private static string ScrapPile() => ForHost("Scrap Pile\n" + MenuFramework.Menus.Indent(string.Join("\n",
+            Dim(Button(SaveScrapId, "Save last placed scrap position."), !Piles.HasUnsavedScrap),
+            Checkbox(AutoPileScrapId, Mod.Settings.AutoPileScrap, "Auto-Pile"))));
+
+        private static string ToolPiles()
+        {
+            string lines = string.Join("\n",
+                Dim(Button(SaveToolsId, "Save last placed tool type pile position."), !Piles.HasUnsavedTool),
+                Dim(Button(LoadToolsId, "Load"), !Piles.HasUnloaded),
+                Checkbox(AutoPileToolsId, Mod.Settings.AutoPileTools, "Auto-Pile"));
+            return ForHost("Tool Piles\n" + MenuFramework.Menus.Indent(lines));
         }
 
         /// <summary>Until the next lever pull, also in someone else's game. Dimmed in the start menu, since it starts unchecked in every game.</summary>
         private static string OverlapFurniture() =>
-            MenuFramework.Menus.Disabled(Checkbox(OverlapFurnitureId, FurnitureOverlap.On, "Temporarily allow overlapping furniture.", Clock), !FurnitureOverlap.InGame);
+            MenuFramework.Menus.Disabled(Checkbox(OverlapFurnitureId, FurnitureOverlap.On, "Temporarily allow overlap.", Clock), !FurnitureOverlap.InGame);
 
         // In someone else's game ForHost dims everything around it, and dimming a part again would end that early.
         private static string Dim(string text, bool dim) => MenuFramework.Menus.Disabled(text, dim && !InSomeoneElsesGame);
 
         private static string Checkbox(string id, bool on, string label, string mark = "x") =>
             $"<link=\"{id}\">[{(on ? mark : " ")}] {label}</link>";
-
-        /// <summary>One of the "If Everybody Dies" options.</summary>
-        private static string Choice(string id, EverybodyDies choice, string label) =>
-            Radio(id, Mod.Settings.EverybodyDiesChoice == choice, label);
-
-        private static string Color(string id, SprayPaintColor color, string label) =>
-            Radio(id, Mod.Settings.SprayPaintColor == color, label);
 
         /// <summary>Like a checkbox with round marks, for options of which one is chosen.</summary>
         private static string Radio(string id, bool on, string label) =>
@@ -250,12 +291,7 @@ namespace ServerSanity
         private static void Choose(EverybodyDies choice)
         {
             Mod.Settings.EverybodyDiesChoice = choice;
-            Mod.Settings.Save();
-        }
-
-        private static void Choose(SprayPaintColor color)
-        {
-            Mod.Settings.SprayPaintColor = color;
+            if (Mod.Settings.KeepsScrap) Mod.Settings.LastKeepScrapChoice = choice;
             Mod.Settings.Save();
         }
 
@@ -305,12 +341,39 @@ namespace ServerSanity
                     Mod.Settings.RequireApprovalMagnet = !Mod.Settings.RequireApprovalMagnet;
                     Mod.Settings.Save();
                     break;
-                case ApproveEjectId:
-                    Mod.Settings.RequireApprovalEject = !Mod.Settings.RequireApprovalEject;
+                case NotifyHostId:
+                    Mod.Settings.NotifyHost = !Mod.Settings.NotifyHost;
                     Mod.Settings.Save();
                     break;
                 case ApproveFurnitureId:
                     Mod.Settings.RequireApprovalFurniture = !Mod.Settings.RequireApprovalFurniture;
+                    Mod.Settings.Save();
+                    break;
+                case HostApprovalMenuId:
+                    OpenHostApproval();
+                    break;
+                case ApproveLandId:
+                    Mod.Settings.RequireApprovalLand = !Mod.Settings.RequireApprovalLand;
+                    Mod.Settings.Save();
+                    break;
+                case ApproveTakeOffId:
+                    Mod.Settings.RequireApprovalTakeOff = !Mod.Settings.RequireApprovalTakeOff;
+                    Mod.Settings.Save();
+                    break;
+                case AllowTakeOffAfter9Id:
+                    Mod.Settings.AllowTakeOffAfter9 = !Mod.Settings.AllowTakeOffAfter9;
+                    Mod.Settings.Save();
+                    break;
+                case AllowLandAfterMoonApprovalId:
+                    Mod.Settings.AllowLandAfterMoonApproval = !Mod.Settings.AllowLandAfterMoonApproval;
+                    Mod.Settings.Save();
+                    break;
+                case AllowLandAtCompanyId:
+                    Mod.Settings.AllowLandAtCompany = !Mod.Settings.AllowLandAtCompany;
+                    Mod.Settings.Save();
+                    break;
+                case AllowCompanyOnDeadlineId:
+                    Mod.Settings.AllowCompanyOnDeadline = !Mod.Settings.AllowCompanyOnDeadline;
                     Mod.Settings.Save();
                     break;
                 case TrustListId:
@@ -325,6 +388,9 @@ namespace ServerSanity
                 case LoseAllScrapId:
                     Choose(EverybodyDies.LoseAllScrap);
                     break;
+                case KeepScrapId:
+                    Choose(Mod.Settings.KeepScrapChoice);
+                    break;
                 case LoseNewScrapId:
                     Choose(EverybodyDies.LoseNewScrap);
                     break;
@@ -333,25 +399,6 @@ namespace ServerSanity
                     break;
                 case ResetDayId:
                     Choose(EverybodyDies.ResetDay);
-                    break;
-                case SprayPaintMenuId:
-                    OpenSprayPaint();
-                    break;
-                case SprayPaintId:
-                    Mod.Settings.SprayPaintColorEnabled = !Mod.Settings.SprayPaintColorEnabled;
-                    Mod.Settings.Save();
-                    break;
-                case PurplePaintId:
-                    Choose(SprayPaintColor.Purple);
-                    break;
-                case GreenPaintId:
-                    Choose(SprayPaintColor.Green);
-                    break;
-                case RedPaintId:
-                    Choose(SprayPaintColor.Red);
-                    break;
-                case YellowPaintId:
-                    Choose(SprayPaintColor.Yellow);
                     break;
                 case AutoSuitMenuId:
                     OpenAutoSuit();
@@ -371,6 +418,9 @@ namespace ServerSanity
                     break;
                 case ClearSprayPaintId:
                     ClearSprayPaint.Clear();
+                    break;
+                case StopSoundsId:
+                    StopSounds.Stop();
                     break;
                 case KeepScrapInShipId:
                     Mod.Settings.KeepScrapInShip = !Mod.Settings.KeepScrapInShip;
@@ -426,6 +476,25 @@ namespace ServerSanity
                 case AutoLoadFurnitureId:
                     Mod.Settings.AutoLoadFurniturePositions = !Mod.Settings.AutoLoadFurniturePositions;
                     Mod.Settings.Save();
+                    break;
+                case SaveToolsId:
+                    Piles.SaveTool();
+                    break;
+                case LoadToolsId:
+                    Piles.Load();
+                    break;
+                case SaveScrapId:
+                    Piles.SaveScrap();
+                    break;
+                case AutoPileScrapId:
+                    Mod.Settings.AutoPileScrap = !Mod.Settings.AutoPileScrap;
+                    Mod.Settings.Save();
+                    if (Mod.Settings.AutoPileScrap) Piles.AutoPileTurnedOn(true);
+                    break;
+                case AutoPileToolsId:
+                    Mod.Settings.AutoPileTools = !Mod.Settings.AutoPileTools;
+                    Mod.Settings.Save();
+                    if (Mod.Settings.AutoPileTools) Piles.AutoPileTurnedOn(false);
                     break;
                 case OverlapFurnitureId:
                     FurnitureOverlap.Toggle();

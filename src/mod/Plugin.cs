@@ -17,6 +17,7 @@ namespace ServerSanity
             PlayerList.Init();
             Mod.Init();
             ServerSanityMenu.Add();
+            RefocusClick.Init();
         }
     }
 }

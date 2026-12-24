@@ -26,7 +26,7 @@ namespace ServerSanity
         private const float QuietestHeard = 0.01f; // a voice fainter than this, of its full volume, is silence
         private const float HoldSeconds = 0.3f; // so the light doesn't flicker between words
         private const float SpeakerStrength = 0.6f; // fainter than the slider's handle, which can be right on it
-        private const float GoneStrength = 0.25f;   // for a player who isn't in your game, like the framework's dimmed text
+        private const float GoneStrength = 0.25f;   // for a slider or Steam logo that can't be used, like the framework's dimmed text
         private const float GlowStrength = 0.3f;    // the light on the part of the slider past its handle
         private static readonly Color Orange = new Color32(0xFF, 0x70, 0x00, 0xFF); // the text's
 
@@ -216,7 +216,7 @@ namespace ServerSanity
         /// </summary>
         private void ShowVoice(string steamId, Slider slider, bool black, TMP_CharacterInfo line)
         {
-            if (slider == null) return; // the list is empty
+            if (slider == null) return; // the player isn't in your game, or the list is empty
             Rect area = AreaOf(slider);
             bool talking = slider.interactable && IsTalking(steamId);
             Color light = black ? Color.black : Orange, speaker = talking ? black ? Orange : Color.black : light;

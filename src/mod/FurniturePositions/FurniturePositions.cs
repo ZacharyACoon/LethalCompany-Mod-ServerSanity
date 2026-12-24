@@ -125,7 +125,7 @@ namespace ServerSanity
             builder.PlaceShipObjectClientRpc(position, rotation, furniture.parentObject.GetComponent<NetworkObject>(), host);
         }
 
-        private static IEnumerable<(string, PlaceableShipObject)> InShip()
+        internal static IEnumerable<(string, PlaceableShipObject)> InShip()
         {
             List<UnlockableItem> items = StartOfRound.Instance.unlockablesList.unlockables;
             foreach (PlaceableShipObject furniture in UnityEngine.Object.FindObjectsOfType<PlaceableShipObject>())

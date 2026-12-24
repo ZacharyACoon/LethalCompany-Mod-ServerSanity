@@ -21,12 +21,16 @@ namespace ServerSanity
     ///
     /// In someone else's game, only what the host passes on can be seen: after the fact, and without who really sent it.
     /// Some of it says which player it was (a cheater can put someone else there), the rest only that it happened. For the
-    /// latter, it's a detection when no player at all could have done it.
+    /// latter, it's a detection when no player at all could have done it. When a monster catches a player, only who was
+    /// caught is told: it's a detection when the monster is nowhere near them, and it's not known who made it.
+    /// The newer kind of request ("Rpc") arrives as it was sent, with who it says sent it, so it's checked as the host does.
     /// </summary>
     internal static partial class RemoteInteraction
     {
         private const float Shot = 23; // meters a shotgun hits enemies at: 15, with a 5 m wide aim, and 3 of tolerance
         private const float Haunted = 21; // meters a haunted door is moved from by a player's game: 18, and 3 of tolerance
+        private const float Catch = 20; // meters between a monster and who it catches: it isn't in the same spot in every game
+        private const float CruiserLag = 25; // meters, in someone else's game: a Cruiser that drives isn't where it is for its driver
         private const string FromAway = " from {0:0} m away";
 
         /// <summary>Whether the player may do this. The last one is what was sent along.</summary>
@@ -57,6 +61,7 @@ namespace ServerSanity
             public Func<NetworkBehaviour, object[], int> Who; // the player's slot; null: it doesn't say
             public Func<object[], object[]> Sent; // what was sent along, in the order of the request; null: the same
             public Func<NetworkBehaviour, object[], bool> Ignore; // the game or the host's mods send it too
+            public float Caught; // more than 0: it's about a player this is done to (Of.Target), who must be this close
         }
 
         internal static bool IsExecuting(NetworkBehaviour target) => Executing.Equals(RpcStage.GetValue(target));
@@ -66,6 +71,12 @@ namespace ServerSanity
 
         /// <summary>The client whose request the host is handling right now. Null: none.</summary>
         internal static ulong? SenderId => Sender.Current;
+
+        /// <summary>
+        /// In someone else's game: the client who sent the newer kind of request ("Rpc") that is being handled right now, as
+        /// it says itself. 0, the host, for anything else.
+        /// </summary>
+        internal static ulong Claimed => Sender.Claimed;
 
         private static readonly FieldInfo RpcStage = AccessTools.Field(typeof(NetworkBehaviour), "__rpc_exec_stage");
         private static readonly object Sending = Enum.ToObject(RpcStage.FieldType, 0);
@@ -197,7 +208,7 @@ namespace ServerSanity
                 ("PushTruckFromOwnerServerRpc", "cruiser.push", -1),
             })
             {
-                Rule near = (player, cruiser, _) => Rides(player, cruiser) || Reach.Near(player, cruiser);
+                Rule near = (player, cruiser, _) => Rides(player, cruiser) || Reach.Near(player, cruiser) || NearLateCruiser(player, cruiser);
                 Add<VehicleController>(method, code, driver < 0 ? "used the Cruiser" : "used the Cruiser as {1}", driver < 0 ? near : Both(Self(driver), near));
                 if (driver >= 0) requests[Key(typeof(VehicleController), method)].Target = Them(driver);
             }
@@ -251,7 +262,37 @@ namespace ServerSanity
             See<SteamValveFixInteraction>("FixValveClientRpc", "FixValveServerRpc", null);
             See<ItemDropship>("OpenShipClientRpc", "OpenShipServerRpc", null);
 
+            // Monsters catching players.
+            foreach ((string type, string method, string request) in new[]
+            {
+                ("BaboonBirdAI", "StabPlayerDeathAnimClientRpc", "StabPlayerDeathAnimServerRpc"),
+                ("BushWolfEnemy", "DoKillPlayerAnimationClientRpc", "DoKillPlayerAnimationServerRpc"),
+                ("ButlerEnemyAI", "StabPlayerClientRpc", "StabPlayerServerRpc"),
+                ("CaveDwellerAI", "KillPlayerAnimationClientRpc", "KillPlayerAnimationServerRpc"),
+                ("MaskedPlayerEnemy", "KillPlayerAnimationClientRpc", "KillPlayerAnimationServerRpc"),
+                ("FlowermanAI", "KillPlayerAnimationClientRpc", "KillPlayerAnimationServerRpc"),
+                ("FlowerSnakeEnemy", "ClingToPlayerClientRpc", "FSHitPlayerServerRpc"),
+                ("JesterAI", "KillPlayerClientRpc", "KillPlayerServerRpc"),
+                ("MouthDogAI", "KillPlayerClientRpc", "KillPlayerServerRpc"),
+                ("NutcrackerEnemyAI", "LegKickPlayerClientRpc", "LegKickPlayerServerRpc"),
+                ("PufferAI", "BitePlayerClientRpc", "BitePlayerServerRpc"),
+                ("RadMechAI", "GrabPlayerClientRpc", "GrabPlayerServerRpc"),
+                ("ForestGiantAI", "GrabPlayerClientRpc", "GrabPlayerServerRpc"),
+                ("SandSpiderAI", "HitPlayerClientRpc", "HitPlayerServerRpc"),
+                ("CrawlerAI", "HitPlayerClientRpc", "HitPlayerServerRpc"),
+                ("BlobAI", "SlimeKillPlayerEffectClientRpc", "SlimeKillPlayerEffectServerRpc"),
+                ("CentipedeAI", "ClingToPlayerClientRpc", "ClingToPlayerServerRpc"),
+                ("RedLocustBees", "BeeKillPlayerClientRpc", "BeeKillPlayerServerRpc"),
+            })
+                if (requests.TryGetValue($"{type}.{request}", out Request caught)) // else it's in the log already
+                    echoes.Add($"{type}.{method}", new Echo { Type = caught.Type, Method = method, Of = caught, Caught = Catch });
+            Request grab = requests[Key(typeof(DepositItemsDesk), "CheckAnimationGrabPlayerServerRpc")];
+            echoes.Add(Key(grab.Type, "ConfirmAnimationGrabPlayerClientRpc"),
+                new Echo { Type = grab.Type, Method = "ConfirmAnimationGrabPlayerClientRpc", Of = grab, Caught = CompanyArm });
+
             // The ship.
+            See<StartOfRound>("EndGameClientRpc", "EndGameServerRpc", Slot(0));
+            See<ShipTeleporter>("TeleportPlayerOutClientRpc", "TeleportPlayerOutServerRpc", null);
             See<StartOfRound>("StopShipSpeakerClientRpc", "StopShipSpeakerServerRpc", Slot(0));
             See<ShipTeleporter>("PressTeleportButtonClientRpc", "PressTeleportButtonServerRpc", null);
             See<ShipAlarmCord>("PullCordClientRpc", "PullCordServerRpc", Slot(0));
@@ -323,7 +364,11 @@ namespace ServerSanity
         private static bool NearIt(PlayerControllerB player, NetworkBehaviour target, object[] args) => Reach.Near(player, target);
 
         private static bool NearItsTrigger(PlayerControllerB player, NetworkBehaviour target, object[] args) =>
-            Rides(player, target) || Reach.NearTrigger(player, target);
+            Rides(player, target) || Reach.NearTrigger(player, target) || NearLateCruiser(player, target);
+
+        /// <summary>In someone else's game: whether it's a Cruiser or a part of one, and the player could be at it in their own game.</summary>
+        private static bool NearLateCruiser(PlayerControllerB player, NetworkBehaviour thing) =>
+            !LobbyListing.IsHost && thing.GetComponentInParent<VehicleController>() != null && Reach.Near(player, thing, CruiserLag);
 
         private static bool NearThe<T>(PlayerControllerB player, NetworkBehaviour target, object[] args) where T : Component
         {
@@ -511,28 +556,37 @@ namespace ServerSanity
         private static class Sender
         {
             internal static ulong? Current;
+            internal static ulong Claimed;
 
             private static MethodBase TargetMethod() => AccessTools.Method(AccessTools.TypeByName("Unity.Netcode.RpcMessageHelpers"), "Handle");
 
             // The host's own are handled right when it sends them, so also in the middle of someone else's.
-            private static void Prefix(out ulong? __state) => __state = Current;
+            private static void Prefix(out (ulong? current, ulong claimed) __state) => __state = (Current, Claimed);
 
             /// <summary>
-            /// Starts with From(context.SenderId): who the connection says sent it. The newer kind of request ("Rpc") says
-            /// itself who sent it, which can be made up. Not with __args: Unity can't put a "ref struct" such as the context
+            /// Starts with From(context.SenderId, rpcParams.Ext.Receive.SenderClientId): who the connection says sent it, and
+            /// for the newer kind of request ("Rpc") who it says itself, which can be made up. Not with __args: Unity can't put a "ref struct" such as the context
             /// in an object[], and then the whole patch fails.
             /// </summary>
             private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
             {
                 yield return new CodeInstruction(OpCodes.Ldarg_0);
                 yield return new CodeInstruction(OpCodes.Ldfld, AccessTools.Field(AccessTools.TypeByName("Unity.Netcode.NetworkContext"), "SenderId"));
+                yield return new CodeInstruction(OpCodes.Ldarg_3);
+                yield return new CodeInstruction(OpCodes.Ldflda, AccessTools.Field(AccessTools.TypeByName("Unity.Netcode.__RpcParams"), "Ext"));
+                yield return new CodeInstruction(OpCodes.Ldflda, AccessTools.Field(typeof(RpcParams), nameof(RpcParams.Receive)));
+                yield return new CodeInstruction(OpCodes.Ldfld, AccessTools.Field(typeof(RpcReceiveParams), nameof(RpcReceiveParams.SenderClientId)));
                 yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(Sender), nameof(From)));
                 foreach (CodeInstruction instruction in instructions) yield return instruction;
             }
 
-            private static void From(ulong client) => Current = client;
+            private static void From(ulong client, ulong claimed)
+            {
+                Current = client;
+                Claimed = claimed;
+            }
 
-            private static void Finalizer(ulong? __state) => Current = __state;
+            private static void Finalizer((ulong? current, ulong claimed) __state) => (Current, Claimed) = __state;
         }
 
         [HarmonyPatch]
@@ -551,7 +605,7 @@ namespace ServerSanity
                         Mod.Log.LogError($"Cheat Detection can't check {Key(type, name)}: the game doesn't have it.");
                         continue;
                     }
-                    if (requests.TryGetValue(Key(type, name), out Request request)) request.Passed = method.GetCustomAttribute<RpcAttribute>() != null;
+                    if (requests.TryGetValue(Key(type, name), out Request request)) request.Passed = method.GetCustomAttribute<ServerRpcAttribute>() == null; // which is an RpcAttribute too
                     yield return method;
                 }
             }
@@ -568,7 +622,12 @@ namespace ServerSanity
                         if (LobbyListing.IsHost) return true; // checked when it was requested
                         Watch(__instance, echo, __args);
                     }
-                    else if (!LobbyListing.IsHost || Refuse(__instance, requests[key], __args)) return !LobbyListing.IsHost;
+                    else if (!LobbyListing.IsHost)
+                    {
+                        if (requests[key].Passed) WatchPassed(__instance, requests[key], __args);
+                        return true;
+                    }
+                    else if (Refuse(__instance, requests[key], __args)) return false;
                     if (__instance is AnimatedObjectTrigger trigger) Reach.Used(trigger);
                 }
                 catch (Exception e) { Mod.Log.LogError($"Could not check {__originalMethod.Name}: {e}"); }
@@ -581,6 +640,13 @@ namespace ServerSanity
                 StartOfRound round = StartOfRound.Instance;
                 PlayerControllerB you = GameNetworkManager.Instance != null ? GameNetworkManager.Instance.localPlayerController : null;
                 if (Detections.Off || round == null || you == null || echo.Ignore != null && echo.Ignore(target, args)) return;
+                if (echo.Caught > 0)
+                {
+                    PlayerControllerB caught = TargetOf(echo.Of, target, args);
+                    Reach.Closest = float.MaxValue;
+                    if (caught != null && IsPlaying(caught) && !Reach.Near(caught, target, echo.Caught)) Detected(null, echo.Of, target, args);
+                    return;
+                }
                 PlayerControllerB player = null;
                 if (echo.Who != null)
                 {
@@ -599,6 +665,19 @@ namespace ServerSanity
                 Reach.Closest = float.MaxValue;
                 if (player != null ? echo.Of.Allowed(player, target, args) : round.allPlayerScripts.Any(p => IsPlaying(p) && echo.Of.Allowed(p, target, args))) return;
                 Detected(player, echo.Of, target, args, blocked: !sorting, acts: !sorting);
+            }
+
+            /// <summary>
+            /// In someone else's game: the newer kind of request, which the host passed on. Not the host's own: their game
+            /// speaks for everyone, and so do their mods.
+            /// </summary>
+            private static void WatchPassed(NetworkBehaviour target, Request request, object[] args)
+            {
+                if (Detections.Off) return;
+                PlayerControllerB player = Player(Sender.Claimed);
+                if (player == null || !IsPlaying(player) || player == GameNetworkManager.Instance.localPlayerController) return;
+                Reach.Closest = float.MaxValue;
+                if (!request.Allowed(player, target, args)) Detected(player, request, target, args);
             }
 
             private static bool IsPlaying(PlayerControllerB player) => player.isPlayerControlled || player.isPlayerDead;

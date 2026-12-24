@@ -4,7 +4,7 @@ using UnityEngine;
 namespace ServerSanity
 {
     /// <summary>
-    /// "Temporarily allow overlapping furniture.": until the ship's lever is pulled again, you can place furniture in build
+    /// "Temporarily allow overlap.": until the ship's lever is pulled again, you can place furniture in build
     /// mode, in your own or someone else's game, where the game shows it in red, inside walls or other furniture. Never saved.
     /// </summary>
     // Game code (ShipBuildModeManager of the installed game, checked):

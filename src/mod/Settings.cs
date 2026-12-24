@@ -18,16 +18,6 @@ namespace ServerSanity
         [EnumMember(Value = "reset_day")] ResetDay,
     }
 
-    /// <summary>The spray paint colors, in the order of the game's own list of them (SprayPaintItem.sprayCanMats).</summary>
-    [JsonConverter(typeof(StringEnumConverter))]
-    internal enum SprayPaintColor
-    {
-        [EnumMember(Value = "green")] Green,
-        [EnumMember(Value = "purple")] Purple,
-        [EnumMember(Value = "red")] Red,
-        [EnumMember(Value = "yellow")] Yellow,
-    }
-
     /// <summary>
     /// The settings and lists, in BepInEx\config\mod_zacharyacoon_server-sanity.json. The values here are the defaults.
     /// What changes all the time while playing has its own file: the recent players (RecentPlayersStore) and the
@@ -40,12 +30,18 @@ namespace ServerSanity
         [JsonProperty("allow_joins_in_orbit")] public bool AllowJoinsInOrbit = true;
         [JsonProperty("filter_players")] public bool FilterPlayers = true; // refuse the players on the ban list
         // Actions of players who aren't on trusted_players that wait for the host's Yes (see HostApproval).
-        [JsonProperty("require_approval_store")] public bool RequireApprovalStore = false;
-        [JsonProperty("require_approval_moon")] public bool RequireApprovalMoon = false;
-        [JsonProperty("require_approval_lever")] public bool RequireApprovalLever = false;
-        [JsonProperty("require_approval_magnet")] public bool RequireApprovalMagnet = false;
-        [JsonProperty("require_approval_eject")] public bool RequireApprovalEject = true; // the terminal's "eject" (Zac)
-        [JsonProperty("require_approval_furniture")] public bool RequireApprovalFurniture = false;
+        [JsonProperty("require_approval_store")] public bool RequireApprovalStore = true; // Zac
+        [JsonProperty("require_approval_moon")] public bool RequireApprovalMoon = true; // Zac
+        [JsonProperty("require_approval_lever")] public bool RequireApprovalLever = true; // Zac
+        [JsonProperty("require_approval_land")] public bool RequireApprovalLand = true; // with the lever's (Zac)
+        [JsonProperty("allow_land_at_company")] public bool AllowLandAtCompany = true; // any day (Zac)
+        [JsonProperty("allow_land_after_moon_approval")] public bool AllowLandAfterMoonApproval = true; // by who the host just let change moons, there (Zac)
+        [JsonProperty("require_approval_take_off")] public bool RequireApprovalTakeOff = true;
+        [JsonProperty("allow_take_off_after_9am")] public bool AllowTakeOffAfter9 = true; // if everybody alive is on the ship
+        [JsonProperty("allow_company_on_deadline")] public bool AllowCompanyOnDeadline = true; // routing there at 0 days left
+        [JsonProperty("require_approval_magnet")] public bool RequireApprovalMagnet = true; // Zac
+        [JsonProperty("notify_host")] public bool NotifyHost = true; // of purchases, moon changes and the lever that need no approval (Zac)
+        [JsonProperty("require_approval_furniture")] public bool RequireApprovalFurniture = true; // Zac
         [JsonProperty("void_death_items_to_ship")] public bool VoidDeathItemsToShip = true; // at the Company building
         [JsonProperty("keep_scrap_in_ship")] public bool KeepScrapInShip = false; // not at the Company building
         [JsonProperty("cheat_detection_disabled")] public bool CheatDetectionDisabled = false; // also "for this lobby", not saved: Detections
@@ -57,12 +53,14 @@ namespace ServerSanity
         [JsonProperty("cheat_detection_kick_ban_detections")] public int CheatDetectionKickBanDetections = 3;
         [JsonProperty("cheat_detection_kick_ban_seconds")] public float CheatDetectionKickBanSeconds = 60;
         [JsonProperty("allow_item_teleporting")] public bool AllowItemTeleporting = true; // in orbit and at the Company building
-        [JsonProperty("auto_load_furniture_positions")] public bool AutoLoadFurniturePositions = false;
+        [JsonProperty("auto_load_furniture_positions")] public bool AutoLoadFurniturePositions = true;
+        [JsonProperty("auto_pile_scrap")] public bool AutoPileScrap = false;
+        [JsonProperty("auto_pile_tools")] public bool AutoPileTools = false;
         [JsonProperty("everybody_dies_choice")] public EverybodyDies EverybodyDiesChoice = EverybodyDies.LoseAllScrap;
+        // LoseNewScrap or KeepNewScrap: which one "Keep scrap:" goes back to after another option was chosen. See KeepScrapChoice.
+        [JsonProperty("everybody_dies_keep_scrap")] public EverybodyDies LastKeepScrapChoice = EverybodyDies.LoseNewScrap;
         // Only read: files from before LoseAllScrap have this checkbox instead, and the choice in them only counts when it's on.
         [JsonProperty("everybody_dies_enabled", NullValueHandling = NullValueHandling.Ignore)] public bool? OldEverybodyDiesEnabled;
-        [JsonProperty("spray_paint_color_enabled")] public bool SprayPaintColorEnabled = false; // off: random, like the unmodded game
-        [JsonProperty("spray_paint_color")] public SprayPaintColor SprayPaintColor = SprayPaintColor.Purple;
         [JsonProperty("auto_suit_enabled")] public bool AutoSuitEnabled = false;
         // The first one that the ship has is put on. Names as in the menu. Replace: else what is in the file is added to the default.
         [JsonProperty("auto_suit_priority", ObjectCreationHandling = ObjectCreationHandling.Replace)]
@@ -74,11 +72,21 @@ namespace ServerSanity
         // By the furniture's name; null: nothing saved yet.
         [JsonProperty("furniture_positions", NullValueHandling = NullValueHandling.Ignore)] public Dictionary<string, FurniturePosition> SavedFurniture;
 
+        [JsonProperty("tool_positions")] public Dictionary<string, PilePosition> ToolPiles = new Dictionary<string, PilePosition>(); // by the item's name
+        [JsonProperty("scrap_position", NullValueHandling = NullValueHandling.Ignore)] public PilePosition ScrapPile; // null: nothing saved yet
+
         private string path;
         private bool unreadable; // the file is there but couldn't be read
 
         /// <summary>Whether this is what should happen when everybody dies.</summary>
         public bool IfEverybodyDies(EverybodyDies choice) => EverybodyDiesChoice == choice;
+
+        /// <summary>Whether "Keep scrap:" is chosen, with either of its two options.</summary>
+        [JsonIgnore] public bool KeepsScrap => EverybodyDiesChoice == EverybodyDies.LoseNewScrap || EverybodyDiesChoice == EverybodyDies.KeepNewScrap;
+
+        /// <summary>The option under "Keep scrap:": the one in use, else the last one that was.</summary>
+        [JsonIgnore] public EverybodyDies KeepScrapChoice =>
+            KeepsScrap ? EverybodyDiesChoice : LastKeepScrapChoice == EverybodyDies.KeepNewScrap ? EverybodyDies.KeepNewScrap : EverybodyDies.LoseNewScrap;
 
         /// <summary>
         /// Reads the file, or creates it with the defaults. A file that can't be read (a typo, say) is never written over,
@@ -107,6 +115,7 @@ namespace ServerSanity
             settings.BannedPlayers = Valid(settings.BannedPlayers);
             settings.TrustedPlayers = Valid(settings.TrustedPlayers);
             if (settings.AutoSuitPriority == null) settings.AutoSuitPriority = new List<string>();
+            if (settings.ToolPiles == null) settings.ToolPiles = new Dictionary<string, PilePosition>();
             if (settings.PlayerNotes == null) settings.PlayerNotes = new Dictionary<string, string>();
             if (!exists) settings.Save();
             return settings;

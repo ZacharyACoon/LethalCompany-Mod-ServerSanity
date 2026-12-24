@@ -125,15 +125,16 @@ namespace ServerSanity
             item.NetworkObject.Spawn(true);
         }
 
-        /// <summary>
-        /// As if a player dropped it there. An empty player slot if there is one, as this also marks that player as holding nothing.
-        /// </summary>
-        private static void Drop(GrabbableObject item, Vector3 spot)
-        {
-            PlayerControllerB by = Enumerable.Range(0, Round.allPlayerScripts.Length)
+        /// <summary>Who to move an item as: an empty player slot if there is one, as this also marks that player as holding nothing.</summary>
+        internal static PlayerControllerB SlotToDropAs() =>
+            Enumerable.Range(0, Round.allPlayerScripts.Length)
                 .Where(slot => !Round.allPlayerScripts[slot].isPlayerControlled && !Round.allPlayerScripts[slot].isPlayerDead && !Round.ClientPlayerList.ContainsValue(slot))
                 .Select(slot => Round.allPlayerScripts[slot]).FirstOrDefault() ?? GameNetworkManager.Instance.localPlayerController;
-            VoidDeathItems.Throw(by, item, true, item.isInShipRoom, spot, 0);
+
+        /// <summary>As if a player dropped it there.</summary>
+        private static void Drop(GrabbableObject item, Vector3 spot)
+        {
+            VoidDeathItems.Throw(SlotToDropAs(), item, true, item.isInShipRoom, spot, 0);
 
             // The host's own game, which may have skipped that: it does so for a player that is its own.
             item.transform.SetParent(Round.elevatorTransform, true);

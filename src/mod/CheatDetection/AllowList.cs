@@ -38,10 +38,14 @@ namespace ServerSanity
         /// <summary>The sender is that player.</summary>
         private static readonly Rule IsThem = (player, target, _) => target == player;
 
-        /// <summary>An item: they hold it, or it's nobody's and near them.</summary>
+        /// <summary>
+        /// An item: they hold it, or it's nobody's and near them. In someone else's game, who holds it isn't always known
+        /// after joining, but whose it is, is.
+        /// </summary>
         private static readonly Rule Holds = (player, target, _) =>
         {
             var item = (GrabbableObject)target;
+            if (!LobbyListing.IsHost && Owns(player, item)) return true;
             PlayerControllerB holder = item.isHeld ? item.playerHeldBy : null;
             return holder != null ? holder == player : Owns(player, item) || Reach.Near(player, item);
         };

@@ -1,116 +1,102 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using GameNetcodeStuff;
-using HarmonyLib;
 
 namespace ServerSanity
 {
     /// <summary>
-    /// Who is in your current game right now, and keeping "last seen" right when people leave:
-    /// a player who leaves or is kicked gets last seen = the moment they left, and when you leave,
-    /// everyone you were playing with does.
+    /// Who is in your current game right now, by their slot (their index in StartOfRound.allPlayerScripts, which is also what
+    /// the game goes by for their voice). Kept by the game's own events of players joining and leaving (see Patches.cs), which
+    /// run on the host and on every other player's PC.
+    ///
+    /// Not by the game's list of players in the Esc menu (Zac): the game writes everyone who enters the Steam lobby over the
+    /// last player in it, also if they never get into the game. The Steam lobby's members aren't players in the game either.
     /// </summary>
     internal static class Presence
     {
-        // Left (or kicked) this lobby; the Steam lobby member list can lag behind, so these are
-        // treated as gone until they rejoin.
-        private static readonly HashSet<ulong> left = new HashSet<ulong>();
+        // The key (PlayerKey) of the player in each slot. A slot whose player has just joined isn't here until their Steam ID
+        // arrives: until then the game still has the Steam ID of the slot's last player.
+        private static readonly SortedDictionary<int, ulong> slots = new SortedDictionary<int, ulong>();
+        private static StartOfRound game; // the one the slots are of
 
-        /// <summary>
-        /// Steam IDs (or, in a LAN game, <see cref="PlayerKey"/>s) of everyone in your current game: the players on the ship (alive or dead) plus
-        /// the Steam lobby's members (the lobby closes once you land, so both are checked).
-        /// </summary>
+        private static void ForgetOtherGame()
+        {
+            if (ReferenceEquals(game, StartOfRound.Instance)) return;
+            game = StartOfRound.Instance;
+            slots.Clear();
+        }
+
+        private static PlayerControllerB PlayerIn(int slot)
+        {
+            PlayerControllerB[] all = StartOfRound.Instance != null ? StartOfRound.Instance.allPlayerScripts : null;
+            return all != null && slot >= 0 && slot < all.Length ? all[slot] : null;
+        }
+
+        /// <summary>The key of the player in this slot; 0 if there is none, or their Steam ID isn't known yet.</summary>
+        public static ulong KeyIn(int slot)
+        {
+            ForgetOtherGame();
+            PlayerControllerB p = PlayerIn(slot);
+            return p != null && (p.isPlayerControlled || p.isPlayerDead) && slots.TryGetValue(slot, out ulong key) ? key : 0;
+        }
+
+        /// <summary>The slots of the other players in your game, in order.</summary>
+        public static List<int> Others()
+        {
+            ForgetOtherGame();
+            return slots.Keys.Where(slot => KeyIn(slot) != 0 && !PlayerKey.IsYou(slot)).ToList();
+        }
+
+        /// <summary>The other players in your game, in the order of their slots.</summary>
+        public static List<RecentPlayer> OtherPlayers()
+        {
+            string now = DateTime.UtcNow.ToString("o");
+            return Others().Select(slot => new RecentPlayer { steamId = KeyIn(slot).ToString(), username = NameIn(slot), lastSeenUtc = now }).ToList();
+        }
+
+        public static string NameIn(int slot) => PlayerIn(slot)?.playerUsername;
+
+        /// <summary>The keys of everyone in your current game, alive or dead, with you.</summary>
         public static HashSet<ulong> Current()
         {
-            var ids = new HashSet<ulong>();
-            try
-            {
-                StartOfRound round = StartOfRound.Instance;
-                if (round != null && round.allPlayerScripts != null)
-                    for (int i = 0; i < round.allPlayerScripts.Length; i++)
-                    {
-                        PlayerControllerB p = round.allPlayerScripts[i];
-                        ulong key = p != null ? PlayerKey.Of(p, i) : 0;
-                        if (key != 0 && (p.isPlayerControlled || p.isPlayerDead) && !p.disconnectedMidGame) ids.Add(key);
-                    }
-
-                GameNetworkManager gnm = GameNetworkManager.Instance;
-                if (gnm != null && gnm.currentLobby.HasValue)
-                    foreach (Steamworks.Friend member in gnm.currentLobby.Value.Members)
-                        ids.Add(member.Id.Value);
-            }
-            catch (Exception e)
-            {
-                Mod.Log.LogWarning($"Could not read who is in the lobby: {e.Message}");
-            }
-            ids.ExceptWith(left);
-            return ids;
+            ForgetOtherGame();
+            return new HashSet<ulong>(slots.Keys.Select(KeyIn).Where(key => key != 0));
         }
 
-        public static void Joined(ulong steamId) => left.Remove(steamId);
-
-        public static void PlayerLeft(ulong steamId)
+        /// <summary>It's now known who is in this slot. Can be told more than once.</summary>
+        public static void Joined(int slot, ulong key)
         {
-            if (steamId == 0) return;
-            left.Add(steamId);
-            Mod.RecentPlayers.Left(new[] { steamId });
-            PlayerList.Seen(steamId);
+            ForgetOtherGame();
+            if (key == 0 || PlayerIn(slot) == null) return;
+            if (slots.TryGetValue(slot, out ulong before) && before != key) Left(slot);
+            slots[slot] = key;
+            if (PlayerKey.IsYou(slot) || PlayerKey.IsYourSteamId(key)) return; // you aren't in your own recent players
+
+            GameNetworkManager gnm = GameNetworkManager.Instance;
+            ulong session = gnm != null && gnm.currentLobby.HasValue ? gnm.currentLobby.Value.Id.Value : 0;
+            string name = NameIn(slot);
+            if (Mod.RecentPlayers.Encounter(key, name, session)) PlayerList.Seen(key, name);
         }
 
+        /// <summary>The player in this slot left, was kicked or lost their connection: last seen is now.</summary>
+        public static void Left(int slot)
+        {
+            ForgetOtherGame();
+            if (!slots.TryGetValue(slot, out ulong key)) return;
+            slots.Remove(slot);
+            Mod.RecentPlayers.Left(new[] { key });
+            PlayerList.Seen(key);
+        }
+
+        /// <summary>You left: everyone you were playing with was last seen now.</summary>
         public static void YouLeft()
         {
-            HashSet<ulong> ids = Current();
-            left.Clear();
-            Mod.RecentPlayers.Left(ids);
-            foreach (ulong id in ids) PlayerList.Seen(id);
+            var keys = new HashSet<ulong>(slots.Values);
+            slots.Clear();
+            Mod.RecentPlayers.Left(keys);
+            foreach (ulong key in keys) PlayerList.Seen(key);
             PlayerList.EndSession();
-        }
-    }
-
-    /// <summary>Runs on the host and every client when another player disconnects or is kicked.</summary>
-    [HarmonyPatch(typeof(StartOfRound), "OnPlayerDC")]
-    internal static class RecentPlayerLeftPatch
-    {
-        // Read the Steam ID (or key, in a LAN game) before the game clears the player's slot.
-        private static void Prefix(StartOfRound __instance, int playerObjectNumber, out ulong __state)
-        {
-            __state = 0;
-            try
-            {
-                PlayerControllerB[] all = __instance.allPlayerScripts;
-                if (all != null && playerObjectNumber >= 0 && playerObjectNumber < all.Length && all[playerObjectNumber] != null)
-                {
-                    ulong steamId = all[playerObjectNumber].playerSteamId;
-                    if (!PlayerKey.IsYou(steamId, playerObjectNumber)) __state = PlayerKey.Of(steamId, playerObjectNumber);
-                }
-            }
-            catch (Exception e)
-            {
-                Mod.Log.LogError($"RecentPlayerLeftPatch: {e}");
-            }
-        }
-
-        private static void Postfix(ulong __state)
-        {
-            try
-            {
-                Presence.PlayerLeft(__state);
-            }
-            catch (Exception e)
-            {
-                Mod.Log.LogError($"RecentPlayerLeftPatch: {e}");
-            }
-        }
-    }
-
-    /// <summary>You leave the game (quit to menu, or kicked).</summary>
-    [HarmonyPatch(typeof(GameNetworkManager), "Disconnect")]
-    internal static class RecentPlayersYouLeftPatch
-    {
-        private static void Prefix()
-        {
-            try { Presence.YouLeft(); }
-            catch (Exception e) { Mod.Log.LogError($"RecentPlayersYouLeftPatch: {e}"); }
         }
     }
 }

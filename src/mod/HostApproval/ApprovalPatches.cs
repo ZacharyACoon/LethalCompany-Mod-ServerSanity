@@ -54,9 +54,26 @@ namespace ServerSanity
         {
             string name = __originalMethod.Name;
             bool store = name.StartsWith("Buy", StringComparison.Ordinal), moon = name == "ChangeLevelServerRpc", lever = !store && !moon;
-            if (!(store ? Mod.Settings.RequireApprovalStore : moon ? Mod.Settings.RequireApprovalMoon : Mod.Settings.RequireApprovalLever)) return true;
-            if (!RequestLock.IsLockedOut(__instance, PlayerList.Trusted, out ulong client)) return true;
-            if (lever && HostApproval.IsOnlyOneAlive(client)) return true; // nobody else to wait for
+            bool land = name == "StartGameServerRpc" || name == "PlayLeverPullEffectsServerRpc" && (bool)__args[0];
+            bool approval = store ? Mod.Settings.RequireApprovalStore : moon ? Mod.Settings.RequireApprovalMoon :
+                Mod.Settings.RequireApprovalLever && (land ? Mod.Settings.RequireApprovalLand : Mod.Settings.RequireApprovalTakeOff);
+            // Another player's, as the host gets it. The host's own needs neither approval nor a notice.
+            ulong client = RemoteInteraction.SenderId ?? NetworkManager.ServerClientId;
+            if (!LobbyListing.IsHost || client == NetworkManager.ServerClientId || !RemoteInteraction.IsExecuting(__instance)) return true;
+            // What goes ahead without asking only notifies the host (Zac): "TRUSTED" when approval was needed but they
+            // have it, plain when no approval is needed.
+            bool trusted = PlayerList.Trusted.ContainsClient(client);
+            bool free = !approval || trusted ||
+                lever && HostApproval.IsOnlyOneAlive(client) || // nobody else to wait for
+                Mod.Settings.AllowCompanyOnDeadline && moon && IsCompanyOnDeadline((int)__args[0]) || // to sell on the last day (Zac)
+                Mod.Settings.AllowLandAtCompany && lever && land && IsCompany(StartOfRound.Instance?.currentLevelID ?? -1) || // landing there, any day (Zac)
+                Mod.Settings.AllowLandAfterMoonApproval && lever && land && IsJustAllowed(client) || // the moon they were just allowed to route to (Zac)
+                Mod.Settings.AllowTakeOffAfter9 && lever && IsLateAndAllAboard(); // taking off after 9 AM with everyone alive in the ship (Zac)
+            if (free)
+            {
+                if (Mod.Settings.NotifyHost) Notify(client, name, __args, trusted: approval && trusted);
+                return true;
+            }
             if (store)
             {
                 AskToBuy(__instance, __originalMethod, client, name, __args);
@@ -66,6 +83,79 @@ namespace ServerSanity
             RequestLock.Refuse(__instance, __originalMethod, client, () => PutRight(name, __args));
             if (request != null) HostApproval.Ask(client, request);
             return false;
+        }
+
+        /// <summary>
+        /// On a moon, after 9 AM by the HUD clock (6 AM + normalizedTimeOfDay * numberOfHours, as HUDManager.SetClock), with
+        /// every living player on the ship: taking off then needs no approval (Zac).
+        /// </summary>
+        private static bool IsLateAndAllAboard()
+        {
+            StartOfRound round = StartOfRound.Instance;
+            TimeOfDay time = TimeOfDay.Instance;
+            if (round == null || time == null || !round.shipHasLanded || round.inShipPhase || round.shipIsLeaving) return false;
+            int minutes = (int)(time.normalizedTimeOfDay * (60f * time.numberOfHours)) + 360;
+            return minutes >= 9 * 60 && round.allPlayerScripts.Where(p => p.isPlayerControlled && !p.isPlayerDead).All(p => p.isInElevator || p.isInHangarShipRoom); // anywhere on the ship (Zac)
+        }
+
+        /// <summary>Whether it's the Company building, with 0 days left until the deadline.</summary>
+        // The player whose moon change the host just said Yes to, that moon, and in which game. Gone once the ship lands.
+        private static (ulong client, int level, StartOfRound round) justAllowed = (ulong.MaxValue, -1, null);
+
+        private static bool IsJustAllowed(ulong client)
+        {
+            StartOfRound round = StartOfRound.Instance;
+            return round != null && round == justAllowed.round && client == justAllowed.client && round.currentLevelID == justAllowed.level && round.inShipPhase;
+        }
+
+        /// <summary>Any landing ends it: it's for one landing.</summary>
+        [HarmonyPatch(typeof(StartOfRound), nameof(StartOfRound.StartGame))]
+        internal static class EndJustAllowed
+        {
+            private static void Postfix() => justAllowed = (ulong.MaxValue, -1, null);
+        }
+
+        /// <summary>Whether it's the Company building.</summary>
+        private static bool IsCompany(int level)
+        {
+            SelectableLevel[] levels = StartOfRound.Instance?.levels;
+            return levels != null && level >= 0 && level < levels.Length && levels[level].sceneName == VoidDeathItems.CompanyScene;
+        }
+
+        private static bool IsCompanyOnDeadline(int level)
+        {
+            SelectableLevel[] levels = StartOfRound.Instance?.levels;
+            return levels != null && level >= 0 && level < levels.Length && levels[level].sceneName == VoidDeathItems.CompanyScene &&
+                TimeOfDay.Instance != null && TimeOfDay.Instance.daysUntilDeadline <= 0;
+        }
+
+        /// <summary>Shows the host what a player is doing, which goes ahead without asking (Zac).</summary>
+        private static void Notify(ulong client, string name, object[] args, bool trusted)
+        {
+            try
+            {
+                if (!name.StartsWith("Buy", StringComparison.Ordinal))
+                {
+                    HostApproval.Request request = RequestFor(name, args);
+                    if (request != null) HostApproval.Notify(client, request, trusted);
+                    return;
+                }
+                Order order = OrderFor(name, args);
+                if (order == null) return;
+                if (IsOwned(order.Unlockable)) return; // the game refuses it: nothing is bought
+                BuyRequest shown = HostApproval.NoticeOf<BuyRequest>(client, trusted);
+                if (shown != null)
+                {
+                    shown.Orders.Add(order);
+                    shown.Changed();
+                    HostApproval.Renew();
+                    return;
+                }
+                var buy = new BuyRequest();
+                buy.Orders.Add(order);
+                HostApproval.Notify(client, buy, trusted);
+            }
+            catch (Exception e) { Mod.Log.LogError($"Could not show what {client} did: {e}"); }
         }
 
         private static HostApproval.Request RequestFor(string request, object[] args)
@@ -86,16 +176,32 @@ namespace ServerSanity
         /// Takes the price off for everyone and keeps it aside, then asks the host, adding to the player's waiting order if
         /// there is one. An order that costs more than there is gets refused, as the game would.
         /// </summary>
-        private static void AskToBuy(NetworkBehaviour target, MethodBase request, ulong client, string name, object[] args)
+        /// <summary>A purchase as its request says, with what their terminal took off.</summary>
+        private static Order OrderFor(string name, object[] args)
         {
             Terminal terminal = Object.FindObjectOfType<Terminal>();
-            if (terminal == null) return;
-            var order = new Order { Charge = Math.Max(0, terminal.groupCredits - (int)args[1]) }; // what their terminal took off
+            if (terminal == null) return null;
+            var order = new Order { Charge = Math.Max(0, terminal.groupCredits - (int)args[1]) };
             switch (name)
             {
                 case "BuyItemsServerRpc": order.Items = (int[])args[0]; break;
                 case "BuyVehicleServerRpc": order.Vehicle = (int)args[0]; order.UseWarranty = (bool)args[2]; break;
                 default: order.Unlockable = (int)args[0]; break;
+            }
+            return order;
+        }
+
+        private static void AskToBuy(NetworkBehaviour target, MethodBase request, ulong client, string name, object[] args)
+        {
+            Terminal terminal = Object.FindObjectOfType<Terminal>();
+            if (terminal == null) return;
+            Order order = OrderFor(name, args);
+            // Furniture and upgrades are had once (Zac): one the ship has, or that is waiting already, isn't ordered again.
+            if (order.Unlockable >= 0 && (IsOwned(order.Unlockable) || IsWaiting(order.Unlockable)))
+            {
+                Mod.Log.LogInfo($"Refused a second {UnlockableName(order.Unlockable)}: the ship has it or it's waiting already.");
+                RequestLock.Refuse(target, request, client, () => PutRight(name, args));
+                return;
             }
             if (order.Charge > terminal.groupCredits)
             {
@@ -118,6 +224,23 @@ namespace ServerSanity
                 buy.Orders.Add(order);
                 HostApproval.Ask(client, buy);
             }
+        }
+
+        /// <summary>Whether the ship has that upgrade or decoration (unlockable) already.</summary>
+        private static bool IsOwned(int unlockable)
+        {
+            List<UnlockableItem> all = StartOfRound.Instance?.unlockablesList?.unlockables;
+            return all != null && unlockable >= 0 && unlockable < all.Count && (all[unlockable].hasBeenUnlockedByPlayer || all[unlockable].alreadyUnlocked);
+        }
+
+        /// <summary>Whether that unlockable is in a purchase waiting for the host, anyone's.</summary>
+        private static bool IsWaiting(int unlockable) =>
+            HostApproval.Waiting<BuyRequest>().Any(r => r.Orders.Any(o => o.Unlockable == unlockable));
+
+        private static string UnlockableName(int unlockable)
+        {
+            List<UnlockableItem> all = StartOfRound.Instance?.unlockablesList?.unlockables;
+            return all != null && unlockable >= 0 && unlockable < all.Count ? all[unlockable].unlockableName : $"upgrade {unlockable}";
         }
 
         private static void PutRight(string request, object[] args)
@@ -161,6 +284,7 @@ namespace ServerSanity
 
             /// <summary>Landing names the moon, which is where the ship goes down; taking off doesn't (Zac).</summary>
             public override string Heading => Land ? $"REQUESTS TO LAND ON\n{MoonName(StartOfRound.Instance?.currentLevel).ToUpperInvariant()}" : "REQUESTS TO TAKE OFF"; // Zac
+            public override string NoticeHeading => Land ? $"IS LANDING ON\n{MoonName(StartOfRound.Instance?.currentLevel).ToUpperInvariant()}" : "IS TAKING OFF";
 
             public override bool IsPossible
             {
@@ -207,6 +331,7 @@ namespace ServerSanity
             private int Total => Orders.Sum(o => o.Charge);
 
             public override string Heading => "REQUESTS TO BUY";
+            public override string NoticeHeading => "IS BUYING";
 
             public override IEnumerable<string[]> Rows
             {
@@ -249,7 +374,18 @@ namespace ServerSanity
                 int[] items = Orders.Where(o => o.Items != null).SelectMany(o => o.Items).ToArray();
                 if (items.Length > 0) terminal.BuyItemsServerRpc(items, terminal.groupCredits, terminal.numberOfItemsInDropship + items.Length);
                 foreach (Order order in Orders.Where(o => o.Vehicle >= 0)) terminal.BuyVehicleServerRpc(order.Vehicle, terminal.groupCredits, order.UseWarranty);
-                foreach (Order order in Orders.Where(o => o.Unlockable >= 0)) StartOfRound.Instance.BuyShipUnlockableServerRpc(order.Unlockable, terminal.groupCredits);
+                foreach (Order order in Orders.Where(o => o.Unlockable >= 0))
+                {
+                    // Bought meanwhile (by the host, or a trusted player): the game would refuse it and keep the price.
+                    if (IsOwned(order.Unlockable))
+                    {
+                        terminal.groupCredits += order.Charge;
+                        terminal.SyncGroupCreditsClientRpc(terminal.groupCredits, terminal.numberOfItemsInDropship);
+                        Mod.Log.LogInfo($"Gave back {order.Charge} credits: the ship already has {UnlockableName(order.Unlockable)}.");
+                        continue;
+                    }
+                    StartOfRound.Instance.BuyShipUnlockableServerRpc(order.Unlockable, terminal.groupCredits);
+                }
             }
 
             public override void No()
@@ -267,6 +403,7 @@ namespace ServerSanity
             public int Charge; // what their terminal took off
 
             public override string Heading => "REQUESTS TO CHANGE MOON";
+            public override string NoticeHeading => "IS CHANGING MOON";
 
             public override IEnumerable<string[]> Rows
             {
@@ -303,6 +440,7 @@ namespace ServerSanity
                     return;
                 }
                 StartOfRound.Instance.ChangeLevelServerRpc(Level, credits); // as if the host had routed there
+                justAllowed = (Client, Level, StartOfRound.Instance); // may land there next without asking again (Zac)
             }
         }
     }
@@ -418,45 +556,6 @@ namespace ServerSanity
                 HostApproval.YesForHost(request);
                 return;
             }
-        }
-    }
-}
-
-namespace ServerSanity
-{
-    /// <summary>
-    /// The terminal's "eject" in orbit, which fires the crew (Zac). Its game only sends ManuallyEjectPlayersServerRpc, so
-    /// refusing it needs nothing put right.
-    /// </summary>
-    [HarmonyPatch(typeof(StartOfRound), "ManuallyEjectPlayersServerRpc")]
-    internal static class EjectApprovalPatches
-    {
-        [HarmonyPriority(Priority.Low)]
-        private static bool Prefix(StartOfRound __instance, MethodBase __originalMethod)
-        {
-            if (!Mod.Settings.RequireApprovalEject || !RequestLock.IsLockedOut(__instance, PlayerList.Trusted, out ulong client)) return true;
-            RequestLock.Refuse(__instance, __originalMethod, client, () => { });
-            HostApproval.Ask(client, new EjectRequest());
-            return false;
-        }
-
-        private sealed class EjectRequest : HostApproval.Request
-        {
-            public override string Heading => "REQUESTS TO EJECT THE CREW";
-
-            public override bool IsPossible
-            {
-                get
-                {
-                    StartOfRound round = StartOfRound.Instance;
-                    return round != null && round.inShipPhase && !round.firingPlayersCutsceneRunning;
-                }
-            }
-
-            public override bool Replaces(HostApproval.Request other) => other is EjectRequest && other.Client == Client;
-
-            // As the host's own: its request runs here, past the check above.
-            public override void Yes() => StartOfRound.Instance.ManuallyEjectPlayersServerRpc();
         }
     }
 }

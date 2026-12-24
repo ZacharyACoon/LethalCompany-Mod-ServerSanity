@@ -27,7 +27,6 @@ Most features are only available while hosting.
     * Filter players allowed to move furniture with an Allow List.
     * Temporarily allow overlapping furniture more.
   * Auto-Suit - Automatically suit up in order of preference.
-  * Spray Paint Color Choice - Allows the user to select spray paint color.
 * Anti-Griefing
   * Reset the day immediately. - Take off and loop the day.
   * Cancel vote to leave. - To counter people dying and voting immediately.
@@ -49,7 +48,6 @@ Most features are only available while hosting.
 
 ## Known limitations
 
-* Spray paint color is determined by the current moon seed at delivery.
 * Resetting the day ignores bought furniture and subtracts their credits.
 * If voting is canceled, players will be unable to vote again that day.
 

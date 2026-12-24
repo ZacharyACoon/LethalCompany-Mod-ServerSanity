@@ -41,14 +41,9 @@ namespace ServerSanity
         {
             StartOfRound round = StartOfRound.Instance;
             if (!LobbyListing.IsHost || round == null || round.allPlayerScripts == null) return;
-            // Someone who just joined has the Steam ID of the slot's last player until their own arrives, so the kicked
-            // player must still be in the game.
-            if (!Presence.Current().Contains(steamId)) return;
-
             // In a LAN game the player is known by their place (PlayerKey).
-            int slot = Array.FindIndex(round.allPlayerScripts, p => p != null && (p.isPlayerControlled || p.isPlayerDead) &&
-                PlayerKey.Of(p, Array.IndexOf(round.allPlayerScripts, p)) == steamId);
-            if (slot <= 0) return; // 0: the host
+            int slot = Presence.Others().Find(other => Presence.KeyIn(other) == steamId);
+            if (slot <= 0) return; // 0: nobody, or the host
             Kick(round.allPlayerScripts[slot], banned);
         }
 
@@ -71,7 +66,7 @@ namespace ServerSanity
 
         /// <summary>
         /// The game puts whoever enters the Steam lobby in the host's player list before they connect. Not a banned
-        /// player, who won't get any further; this also keeps them out of the recent players.
+        /// player, who won't get any further.
         /// </summary>
         [HarmonyPatch(typeof(GameNetworkManager), "SteamMatchmaking_OnLobbyMemberJoined")]
         private static class EnteredLobby

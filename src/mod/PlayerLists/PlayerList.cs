@@ -67,11 +67,8 @@ namespace ServerSanity
         {
             StartOfRound round = StartOfRound.Instance;
             if (round == null || !round.ClientPlayerList.TryGetValue(clientId, out int player)) return false;
-            // Someone who just joined has the Steam ID of the slot's last player until their own arrives, so that
-            // player must still be in the game.
-            ulong steamId = PlayerKey.Of(round.allPlayerScripts[player], player);
-            if (steamId == 0) return false;
-            return (Contains(steamId) || ContainsForSession(steamId)) && Presence.Current().Contains(steamId);
+            ulong steamId = Presence.KeyIn(player); // 0 until the Steam ID of someone who just joined arrives
+            return steamId != 0 && (Contains(steamId) || ContainsForSession(steamId));
         }
 
         public void Add(RecentPlayer player)

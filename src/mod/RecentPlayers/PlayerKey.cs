@@ -29,13 +29,12 @@ namespace ServerSanity
 
         public static ulong Of(PlayerControllerB player, int place) => Of(player.playerSteamId, place);
 
-        /// <summary>The place of a player without a Steam ID; -1 for a Steam ID.</summary>
-        public static int PlaceOf(ulong key) => IsSteam(key) || key == 0 ? -1 : (int)key - 1;
+        public static bool IsYourSteamId(ulong key) => Steamworks.SteamClient.IsValid && key == Steamworks.SteamClient.SteamId.Value;
 
-        /// <summary>Whether the player in this place is you. In a LAN game there is no Steam ID to tell by.</summary>
-        public static bool IsYou(ulong steamId, int place)
+        /// <summary>Whether the player in this place is you. Not told by Steam ID: a LAN game has none, and a second copy of the game on your
+        /// account has yours.</summary>
+        public static bool IsYou(int place)
         {
-            if (steamId != 0) return Steamworks.SteamClient.IsValid && steamId == Steamworks.SteamClient.SteamId.Value;
             StartOfRound round = StartOfRound.Instance;
             NetworkManager network = NetworkManager.Singleton;
             if (round != null && network != null && round.ClientPlayerList != null &&

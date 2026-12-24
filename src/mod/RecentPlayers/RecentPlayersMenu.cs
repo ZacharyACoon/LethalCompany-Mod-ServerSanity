@@ -10,20 +10,23 @@ namespace ServerSanity
     /// <summary>
     /// The Recent Players section, straight in the framework's menu:
     ///
-    ///   Recent Players   Action                                Note         Seen
-    ///   Name             [slider] (Steam) Kick Ban         [text box]   now
-    ///   Other name       [slider] (Steam) Kick Unban       [text box]   5 minutes
+    ///   Recent Players            Action               Note         Seen
+    ///   Name             [slider] (Steam) Kick Ban     [text box]   now
+    ///   Other name                (Steam) Kick Unban   [text box]   5m
     ///
-    /// The slider is their volume. It has a speaker behind it, and lights up while they talk. The Steam logo opens their profile. Kick and Ban
+    /// The slider is their volume, and only there for players in your game. It has a speaker behind it, and lights up while they talk. The Steam logo opens their profile. Kick and Ban
     /// kick them, and only those buttons do (Zac: a click on the rest of the line does nothing). Kick only works while you host
     /// and the player is in your game.
+    ///
+    /// It's two lists, one after the other: the players in your game now, from the game's own slots (Presence), and below them
+    /// the players from before, from the saved list (RecentPlayersStore).
     /// </summary>
     internal static class RecentPlayersMenu
     {
         private const int MostRecent = 8; // how many players are listed, or everyone in your game if that's more
         private const int LongestName = 22; // characters
 
-        // What a click is called: one of these and the player's Steam ID (or PlayerKey).
+        // What a click is called: one of these and the player's Steam ID (or PlayerKey). Kick has their slot before it.
         private const string KickId = "kick:";
         private const string BanId = "ban:";
         private const string UnbanId = "unban:";
@@ -47,28 +50,40 @@ namespace ServerSanity
             shown = state;
             shownTimes = Times();
 
-            HashSet<ulong> present = Presence.Current();
             // An empty list has the mark of a voice too, so that PlayerIcons is there to refresh it.
-            var lines = Listed(present).Select(p => Line(p, present)).DefaultIfEmpty(NoMark + None + PlayerIcons.Voice("0"));
-            return MenuFramework.Menus.Header(Columns("Recent Players", "Action", "", "Note", "Seen")) + "\n" + string.Join("\n", lines);
+            var lines = CurrentLines().Concat(RecentLines()).DefaultIfEmpty(NoMark + None + PlayerIcons.Voice("0"));
+            return MenuFramework.Menus.Header(Columns("Recent Players", "", "Action", "Note", "Seen")) + "\n" + string.Join("\n", lines);
         }
 
-        internal static IEnumerable<RecentPlayer> Listed(HashSet<ulong> present) =>
-            InOrder(Mod.RecentPlayers.Players, present).Take(Math.Max(MostRecent, Mod.RecentPlayers.Players.Count(p => IsIn(present, p))));
+        /// <summary>The players in your game now, straight from their slots. The slider and Kick are for the slot.</summary>
+        private static IEnumerable<string> CurrentLines() => Presence.Others().Select(slot =>
+        {
+            ulong key = Presence.KeyIn(slot);
+            string kick = Link(KickId, $"{slot}:{key}", "Kick");
+            return Line(key.ToString(), Presence.NameIn(slot), PlayerVolume.Slider(slot, key),
+                MenuFramework.Menus.Disabled(kick, !LobbyListing.IsHost || slot == 0), Small(Now));
+        });
 
-        /// <summary>Who is listed, in order, and who of them is in your game, can be kicked, and has a volume.</summary>
-        private static string State()
+        /// <summary>The players from before, from the saved list. There is nothing to turn down or kick.</summary>
+        private static IEnumerable<string> RecentLines() => Recent().Select(p =>
+            Line(p.steamId, p.username, PlayerVolume.None(), MenuFramework.Menus.Disabled(Link(KickId, p.steamId, "Kick")), LastSeen(p, NoOne)));
+
+        private static readonly HashSet<ulong> NoOne = new HashSet<ulong>();
+
+        /// <summary>The saved players who aren't in your game, last seen first: as many as there's room for after those who are.</summary>
+        internal static IEnumerable<RecentPlayer> Recent()
         {
             HashSet<ulong> present = Presence.Current();
-            return LobbyListing.IsHost + string.Concat(Listed(present).Select(p => $"\n{p.steamId} {IsIn(present, p)} {PlayerVolume.CanChange(p.steamId)} {p.username}"));
+            return InOrder(Mod.RecentPlayers.Players.Where(p => !IsIn(present, p)), NoOne).Take(Math.Max(0, MostRecent - Presence.Others().Count));
         }
+
+        /// <summary>Who is listed, in order, in which slot, and whether you can kick.</summary>
+        private static string State() =>
+            LobbyListing.IsHost + string.Concat(Presence.Others().Select(slot => $"\n{slot} {Presence.KeyIn(slot)} {Presence.NameIn(slot)}")) +
+            "\n" + string.Concat(Recent().Select(p => $"\n{p.steamId} {p.username}"));
 
         /// <summary>What the last seen column says.</summary>
-        private static string Times()
-        {
-            HashSet<ulong> present = Presence.Current();
-            return string.Join("\n", Listed(present).Select(p => LastSeen(p, present)));
-        }
+        private static string Times() => string.Join("\n", Recent().Select(p => LastSeen(p, NoOne)));
 
         /// <summary>Shows the section again if someone joined or left since it was read, or a time changed. Called while it's open.</summary>
         internal static void RefreshIfChanged()
@@ -76,29 +91,19 @@ namespace ServerSanity
             if (State() != shown || Times() != shownTimes) MenuFramework.Menus.Refresh();
         }
 
-        private static string Line(RecentPlayer player, HashSet<ulong> present)
-        {
-            string id = player.steamId;
-            return NoMark + Columns(
-                Literal(Cut(player.username, LongestName)),
-                PlayerIcons.Voice(id) + VolumeColumn + PlayerVolume.Slider(id),
-                $"{PlayerIcons.ProfileButton(id)} {KickButton(id, present)} {BanLink(id)}",
-                PlayerNotes.Box(id),
-                LastSeen(player, present));
-        }
+        private static string Line(string id, string name, string volume, string kick, string seen) => NoMark + Columns(
+            Literal(Cut(name, LongestName)),
+            PlayerIcons.Voice(id) + VolumeColumn + volume,
+            $"{PlayerIcons.ProfileButton(id)} {kick} {BanLink(id)}",
+            PlayerNotes.Box(id),
+            seen);
 
         private const string VolumeColumn = "<pos=29.5%>";
 
         private static string Columns(string user, string volume, string buttons, string note, string lastSeen) =>
-            // The buttons follow the slider in the same column, a space after it (Zac). The slider reaches up to a space before
-            // the next thing that is drawn, so the gap before the buttons sets its width.
-            $"{user}{VolumeColumn}{volume}<space=4em>{buttons}<pos=60%>{note}<pos=87%>{lastSeen}";
-
-        private static bool CanKick(string steamId, HashSet<ulong> present) => LobbyListing.IsHost && present.Contains(ulong.Parse(steamId));
-
-        /// <summary>Kick, dimmed unless you host and the player is in your game. <see cref="ClickKickOrBan"/> does it.</summary>
-        internal static string KickButton(string steamId, HashSet<ulong> present) =>
-            MenuFramework.Menus.Disabled(Link(KickId, steamId, "Kick"), !CanKick(steamId, present));
+            // The slider is a column of its own, with no header, just before Action (Zac). It reaches up to a space before the
+            // next thing that is drawn, so where Action starts sets its width.
+            $"{user}{VolumeColumn}{volume}<pos=37%>{buttons}<pos=60%>{note}<pos=87%>{lastSeen}";
 
         /// <summary>
         /// Ban, or Unban for a banned player. <see cref="ClickBan"/> does what it says. Nothing for a player without a Steam ID
@@ -111,22 +116,23 @@ namespace ServerSanity
 
         public static void Click(string id)
         {
-            if (!TryRead(id, out string action, out ulong player)) return;
-            if (action == PlayerIcons.ProfileId)
+            if (id.StartsWith(PlayerIcons.ProfileId, StringComparison.Ordinal))
             {
-                OpenProfile(player);
+                if (TryRead(id, out _, out ulong player)) OpenProfile(player);
                 return;
             }
             if (Time.unscaledTime - changedAt < SecondsWithoutClicks) return;
             changedAt = Time.unscaledTime;
-            ClickKickOrBan(id, Mod.RecentPlayers.Players);
+            if (id.StartsWith(KickId, StringComparison.Ordinal)) ClickKick(id);
+            else ClickBan(id, Presence.OtherPlayers().Concat(Mod.RecentPlayers.Players));
         }
 
-        internal static void ClickKickOrBan(string id, IEnumerable<RecentPlayer> players)
+        /// <summary>Kicks the player in the slot, if it's still the one who was clicked.</summary>
+        private static void ClickKick(string id)
         {
-            if (!TryRead(id, out string action, out ulong player)) return;
-            if (action == KickId) PlayerFilter.Kick(player, banned: false);
-            else ClickBan(id, players);
+            string[] who = id.Substring(KickId.Length).Split(':');
+            if (who.Length == 2 && int.TryParse(who[0], out int slot) && ulong.TryParse(who[1], out ulong key) && key != 0 && Presence.KeyIn(slot) == key)
+                PlayerFilter.Kick(StartOfRound.Instance.allPlayerScripts[slot], banned: false);
         }
 
         /// <summary>Bans or unbans one of these players, if that is what was clicked.</summary>
@@ -167,10 +173,14 @@ namespace ServerSanity
         /// <summary>"now" for a player in your current game, else how long ago; empty if unknown.</summary>
         internal static string LastSeen(RecentPlayer player, HashSet<ulong> present)
         {
-            string ago = IsIn(present, player) ? "now" : TimeAgo(player.lastSeenUtc);
-            // 75% of the username's size. The game's style sets the username to 1.17em, so 75% is 0.8775em.
-            return ago == null ? "" : $"<size=0.8775em>{ago}</size>";
+            string ago = IsIn(present, player) ? Now : TimeAgo(player.lastSeenUtc);
+            return ago == null ? "" : Small(ago);
         }
+
+        private const string Now = "now";
+
+        /// <summary>75% of the username's size. The game's style sets the username to 1.17em, so 75% is 0.8775em.</summary>
+        private static string Small(string text) => $"<size=0.8775em>{text}</size>";
 
         /// <summary>Shows a username literally, even if it contains rich-text tags.</summary>
         internal static string Literal(string s) =>
@@ -195,7 +205,7 @@ namespace ServerSanity
             Application.OpenURL("steam://url/SteamIDPage/" + id);
         }
 
-        /// <summary>"seconds", "5 minutes", "1 hour" ("3 days" past 24 hours); null if unknown.</summary>
+        /// <summary>"seconds", "5m", "1h" ("3d" past 24 hours), short as Zac asked; null if unknown.</summary>
         internal static string TimeAgo(string isoUtc)
         {
             if (!DateTime.TryParse(isoUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime seen))
@@ -203,11 +213,9 @@ namespace ServerSanity
 
             TimeSpan ago = DateTime.UtcNow - seen.ToUniversalTime();
             if (ago.TotalMinutes < 1) return "seconds"; // no number, so an open menu needn't change every second
-            if (ago.TotalHours < 1) return Plural((int)ago.TotalMinutes, "minute");
-            if (ago.TotalDays < 1) return Plural((int)ago.TotalHours, "hour");
-            return Plural((int)ago.TotalDays, "day");
+            if (ago.TotalHours < 1) return $"{(int)ago.TotalMinutes}m";
+            if (ago.TotalDays < 1) return $"{(int)ago.TotalHours}h";
+            return $"{(int)ago.TotalDays}d";
         }
-
-        private static string Plural(int n, string unit) => $"{n} {unit}{(n == 1 ? "" : "s")}";
     }
 }

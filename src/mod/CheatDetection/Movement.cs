@@ -92,6 +92,7 @@ namespace ServerSanity
         {
             if (Detections.Off || !IsPlaying(StartOfRound.Instance) || !player.isPlayerControlled || player.isPlayerDead) return;
             if (LobbyListing.IsHost && sender != null && sender != player.OwnerClientId) return; // someone else moves them
+            if (!LobbyListing.IsHost && RemoteInteraction.Claimed != player.OwnerClientId) return; // the same, as far as can be known
             Mover mover = Get(player);
             if (grounded && !player.jetpackControls && mover.JetpackUntil > Time.realtimeSinceStartup)
                 mover.JetpackUntil = Time.realtimeSinceStartup + AfterLanding;

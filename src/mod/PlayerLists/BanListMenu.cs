@@ -5,11 +5,11 @@ using System.Linq;
 namespace ServerSanity
 {
     /// <summary>
-    /// The [Ban List] submenu, last seen first:
+    /// The Ban List submenu, last seen first:
     ///
     ///   User          Seen        Action    Note
-    ///   Name          5 minutes   [Unban]   [text box]
-    ///   Other name    3 days      [Ban]     [text box]
+    ///   Name          5m          [Unban]   [text box]
+    ///   Other name    3d          [Ban]     [text box]
     ///
     /// Someone unbanned here stays listed, in the same place and with [Ban] to undo it, until you leave the menu.
     /// </summary>

@@ -37,6 +37,41 @@ namespace ServerSanity
     {
         private static readonly List<Request> waiting = new List<Request>();
 
+        // What a trusted player just did (Zac): shown to the host like a request, for a few seconds, without asking anything
+        // and without taking the mouse. A waiting request always goes first.
+        private const float NoticeSeconds = 5;
+        private static Request notice;
+        private static float noticeUntil;
+        private static bool noticeTrusted; // says "TRUSTED": approval was needed, but they're trusted
+
+        /// <summary>A notice of this kind by the client that is still on screen, if any, to add to.</summary>
+        public static T NoticeOf<T>(ulong client, bool trusted) where T : Request =>
+            notice is T same && same.Client == client && noticeTrusted == trusted && Time.time < noticeUntil ? same : null;
+
+        /// <summary>Shows the host what a trusted player did, for <see cref="NoticeSeconds"/>. Takes the place of the last one.</summary>
+        public static void Notify(ulong client, Request request, bool trusted)
+        {
+            if (!LobbyListing.IsHost) return;
+            request.Client = client;
+            request.Name = NameOf(client);
+            Display(request, trusted);
+        }
+
+        private static void Display(Request request, bool trusted)
+        {
+            // The lever sends a second request for the same pull: it stays the same notice, and isn't heard again.
+            bool same = notice != null && Time.time < noticeUntil && request.Replaces(notice);
+            notice = request;
+            noticeTrusted = trusted;
+            if (!same) noticeUntil = Time.time + NoticeSeconds;
+            Mod.Log.LogInfo($"{(trusted ? "Trusted" : "Notice")}: {request}.");
+            try { Dialog.Make(); }
+            catch (Exception e) { Mod.Log.LogError($"Could not show the notice: {e}"); }
+        }
+
+        /// <summary>Keeps a notice on screen for its full time again, e.g. after more was added to it.</summary>
+        public static void Renew() => noticeUntil = Time.time + NoticeSeconds;
+
         /// <summary>One action waiting for the host.</summary>
         internal abstract class Request
         {
@@ -45,6 +80,8 @@ namespace ServerSanity
 
             /// <summary>Such as "REQUESTS TO FLIP LEVER".</summary>
             public abstract string Heading { get; }
+            /// <summary>The heading of a notice, for what goes ahead without asking (Zac): "IS ..." instead of "REQUESTS TO ...".</summary>
+            public virtual string NoticeHeading => Heading;
 
             /// <summary>Lines under the heading, shown as a table: each a list of cells, in plain text; no cells: a blank line.</summary>
             public virtual IEnumerable<string[]> Rows => Enumerable.Empty<string[]>();
@@ -173,6 +210,7 @@ namespace ServerSanity
             private RectTransform bar; // behind the option under the mouse
             private GameObject dim; // the dialog's background, behind its text
             private Canvas canvas;
+            private CanvasGroup group;
             private Request shown; // null: hidden
             private int shownVersion;
             private string hovered;
@@ -196,6 +234,9 @@ namespace ServerSanity
                 canvas = overlayGo.AddComponent<Canvas>();
                 canvas.renderMode = RenderMode.ScreenSpaceOverlay;
                 canvas.sortingOrder = 32000;
+                CanvasGroup group = overlayGo.AddComponent<CanvasGroup>(); // to fade a notice out
+                group.blocksRaycasts = false;
+                group.interactable = false;
                 CanvasScaler scaler = overlayGo.AddComponent<CanvasScaler>();
                 scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
                 scaler.referenceResolution = ((RectTransform)hud.transform).rect.size;
@@ -227,16 +268,24 @@ namespace ServerSanity
                 current = go.AddComponent<Dialog>();
                 current.text = text;
                 current.canvas = canvas;
+                current.group = group;
                 current.dim = AddDim(rect);
                 current.bar = AddBar(rect);
             }
 
-            private string Text(Request request, string hovered)
+            /// <param name="notice">Only telling the host: no answers, and "TRUSTED" if <paramref name="trusted"/>.</param>
+            private string Text(Request request, string hovered, bool notice = false, bool trusted = false)
             {
                 string name = RecentPlayersMenu.Literal(RecentPlayersMenu.Cut(request.Name, LongestName));
-                var lines = new List<string> { name, request.Heading };
+                var lines = new List<string> { name, notice ? request.NoticeHeading : request.Heading };
                 lines.AddRange(Table(request.Rows.ToList()));
                 lines.Add("");
+                if (notice)
+                {
+                    if (trusted) lines.Add("TRUSTED"); // instead of the answers (Zac)
+                    else lines.RemoveAt(lines.Count - 1); // no blank line at the end
+                    return string.Join("\n", lines);
+                }
                 lines.Add(Option(TrustId, $"[Trust {name} this Session]", hovered));
                 lines.Add($"{Option(YesId, "[Yes]", hovered)} {Option(NoId, "[No]", hovered)}");
                 return string.Join("\n", lines);
@@ -298,7 +347,13 @@ namespace ServerSanity
                 Request request = Current;
                 if (shown == null)
                 {
-                    if (request != null && you != null && !IsBusy(you)) Show(you, request);
+                    if (request != null && you != null && !IsBusy(you))
+                    {
+                        noticeShown = null;
+                        if (group != null) group.alpha = 1f;
+                        Show(you, request);
+                    }
+                    else ShowNotice();
                     return;
                 }
                 if (you == null || request != shown) // gone, or can't be done any more
@@ -331,6 +386,35 @@ namespace ServerSanity
                 string id = link >= 0 ? text.textInfo.linkInfo[link].GetLinkID() : null;
                 Hide(you);
                 Give(request, id == YesId ? Answer.Yes : id == TrustId ? Answer.Trust : Answer.No); // No, or anywhere else
+            }
+
+            private Request noticeShown; // null: none on screen
+            private int noticeVersion;
+
+            /// <summary>The notice of a trusted player, while it lasts. Leaves the mouse and the player alone.</summary>
+            private void ShowNotice()
+            {
+                Request now = notice != null && Time.time < noticeUntil ? notice : null;
+                if (now == null)
+                {
+                    if (noticeShown == null) return;
+                    noticeShown = null;
+                    if (group != null) group.alpha = 1f;
+                    text.enabled = false;
+                    if (dim != null) dim.SetActive(false);
+                    return;
+                }
+                // It fades out over its whole time (Zac).
+                if (group != null) group.alpha = Mathf.Clamp01((noticeUntil - Time.time) / NoticeSeconds);
+                if (now == noticeShown && now.Version == noticeVersion) return;
+                bool isNew = noticeShown == null || !now.Replaces(noticeShown) && now != noticeShown;
+                noticeShown = now;
+                noticeVersion = now.Version;
+                text.text = Text(now, null, notice: true, trusted: noticeTrusted);
+                text.enabled = true;
+                if (dim != null) dim.SetActive(true);
+                FitBackground();
+                if (isNew) PlayTipSound();
             }
 
             /// <summary>Typing, at the terminal, in the Esc menu or in another such menu.</summary>

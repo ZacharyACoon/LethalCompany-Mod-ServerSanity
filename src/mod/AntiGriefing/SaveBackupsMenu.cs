@@ -63,7 +63,7 @@ namespace ServerSanity
             private static string Line(SaveBackups.Backup backup, int i)
             {
                 string time = backup.Time.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-                return $"<link=\"{RestoreId}{i}\">{time} - Days: {backup.Days}, Credits: {backup.Credits}</link>";
+                return MenuFramework.Menus.Button($"{RestoreId}{i}", $"{time} - Days: {backup.Days}, Credits: {backup.Credits}"); // restores: a button (Zac)
             }
 
             private void Click(string id)
