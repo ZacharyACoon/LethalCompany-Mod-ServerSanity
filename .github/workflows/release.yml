@@ -12,8 +12,8 @@ permissions:
 
 # Menu Framework release to compile against. Bump both together: the full sha256 of the release DLL (its file name has the first 8 hex of it).
 env:
-  MENU_FRAMEWORK_VERSION: v1.0.2
-  MENU_FRAMEWORK_SHA256: a965570c851e401f275c67d954531e23f46d89b7be4f8901abf6acb840506e16
+  MENU_FRAMEWORK_VERSION: v1.0.3
+  MENU_FRAMEWORK_SHA256: 2fb58d87e7295aadc94e1199f7b0de7219394854a51d2961c590eff5aa19e58e
 
 jobs:
   release:

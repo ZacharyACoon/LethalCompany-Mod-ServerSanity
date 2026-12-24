@@ -5,6 +5,6 @@
   "description": "Makes hosting sane. Late Joins, Day Resets, Approvals, Anti-Cheat, Save Backups... and more.",
   "dependencies": [
     "BepInEx-BepInExPack-5.4.2305",
-    "ZacharyACoon-MenuFramework-1.0.2"
+    "ZacharyACoon-MenuFramework-1.0.3"
   ]
 }
